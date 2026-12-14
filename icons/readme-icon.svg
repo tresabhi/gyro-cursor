@@ -1,0 +1,19 @@
+<svg width="88" height="88" viewBox="10 10 88 88" xmlns="http://www.w3.org/2000/svg">
+  <clipPath id="circle">
+    <circle cx="54" cy="54" r="44"/>
+  </clipPath>
+  <g clip-path="url(#circle)">
+  <rect width="108" height="108" fill="#FFFFFF"/>
+  <g fill="none" stroke-width="3">
+    <path transform="rotate(0 54 54)" stroke="#C4C4C4" d="M26,54a28,10.5 0 1,0 56,0a28,10.5 0 1,0 -56,0z"/>
+    <path transform="rotate(30 54 54)" stroke="#8C8C8C" d="M26,54a28,10.5 0 1,0 56,0a28,10.5 0 1,0 -56,0z"/>
+    <path transform="rotate(-30 54 54)" stroke="#555555" d="M26,54a28,10.5 0 1,0 56,0a28,10.5 0 1,0 -56,0z"/>
+  </g>
+  <g transform="translate(47.5,40.5)">
+    <path transform="translate(0.5,1.2)" fill="#000000" fill-opacity="0.22" stroke="#000000" stroke-opacity="0.22" stroke-width="2.6" stroke-linejoin="round"
+          d="M0,0L0,21.6L4.9,16.9L8.2,24.6L11.6,23.2L8.3,15.6L15.2,15.6Z"/>
+    <path fill="#000000" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"
+          d="M0,0L0,21.6L4.9,16.9L8.2,24.6L11.6,23.2L8.3,15.6L15.2,15.6Z"/>
+  </g>
+  </g>
+</svg>
