@@ -2,11 +2,13 @@ package com.tresabhi.gyrocursor.ui
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import android.bluetooth.BluetoothClass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,7 +56,7 @@ enum class Tone { GOOD, PENDING, BAD }
 
 data class Status(val value: String, val tone: Tone)
 
-data class DeviceEntry(val address: String, val name: String)
+data class DeviceEntry(val address: String, val name: String, val deviceClass: Int)
 
 // written from the UI thread by MainActivity, read by Compose
 class MainUiState {
@@ -63,9 +66,9 @@ class MainUiState {
     var connectedAddress by mutableStateOf<String?>(null)
     val devices = mutableStateListOf<DeviceEntry>()
 
-    fun putDevice(address: String, name: String) {
+    fun putDevice(address: String, name: String, deviceClass: Int) {
         val index = devices.indexOfFirst { it.address == address }
-        val entry = DeviceEntry(address, name)
+        val entry = DeviceEntry(address, name, deviceClass)
 
         if (index < 0) {
             devices.add(entry)
@@ -99,7 +102,14 @@ fun MainScreen(state: MainUiState, onDeviceClick: (String) -> Unit) {
 
     AppScaffold {
         ScreenScaffold(scrollState = listState) { contentPadding ->
-            TransformingLazyColumn(state = listState, contentPadding = contentPadding) {
+            // like the settings app, leave enough room below the last item to scroll it to the middle
+            val bottomPadding = LocalConfiguration.current.screenHeightDp.dp / 2 - ButtonDefaults.Height / 2
+            val padding = PaddingValues(
+                top = contentPadding.calculateTopPadding(),
+                bottom = maxOf(contentPadding.calculateBottomPadding(), bottomPadding),
+            )
+
+            TransformingLazyColumn(state = listState, contentPadding = padding) {
                 item {
                     ListHeader(
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
@@ -109,7 +119,7 @@ fun MainScreen(state: MainUiState, onDeviceClick: (String) -> Unit) {
                     }
                 }
 
-                item { ModeCard(state.mode, spec) }
+                item { StatusCard("Mode", state.mode, spec) }
                 item { StatusCard("Bluetooth HID", state.hid, spec) }
                 item { StatusCard("Pedals", state.pedals, spec) }
 
@@ -148,33 +158,6 @@ fun MainScreen(state: MainUiState, onDeviceClick: (String) -> Unit) {
 }
 
 @Composable
-private fun TransformingLazyColumnItemScope.ModeCard(
-    mode: Status,
-    spec: TransformationSpec,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-        transformation = SurfaceTransformation(spec),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "Mode",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                mode.value.sentenceCase(),
-                style = MaterialTheme.typography.displaySmall,
-                color = mode.tone.color(),
-            )
-        }
-    }
-}
-
-@Composable
 private fun TransformingLazyColumnItemScope.StatusCard(
     label: String,
     status: Status,
@@ -202,8 +185,6 @@ private fun TransformingLazyColumnItemScope.StatusCard(
                 Text(
                     status.value.sentenceCase(),
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -227,7 +208,7 @@ private fun TransformingLazyColumnItemScope.DeviceButton(
     }
     val icon: @Composable BoxScope.() -> Unit = {
         Icon(
-            painterResource(R.drawable.computer_icon),
+            painterResource(deviceIcon(device.deviceClass)),
             contentDescription = null,
             modifier = Modifier.size(ButtonDefaults.IconSize),
         )
@@ -252,5 +233,19 @@ private fun TransformingLazyColumnItemScope.DeviceButton(
             icon = icon,
             label = label,
         )
+    }
+}
+
+// the class is self-reported, so anything unrecognised falls back to a generic bluetooth icon
+private fun deviceIcon(deviceClass: Int): Int = when (deviceClass) {
+    BluetoothClass.Device.COMPUTER_LAPTOP -> R.drawable.laptop_icon
+    BluetoothClass.Device.COMPUTER_HANDHELD_PC_PDA,
+    BluetoothClass.Device.COMPUTER_PALM_SIZE_PC_PDA -> R.drawable.tablet_icon
+    else -> when (deviceClass and 0x1F00) {
+        BluetoothClass.Device.Major.COMPUTER -> R.drawable.desktop_icon
+        BluetoothClass.Device.Major.PHONE -> R.drawable.phone_icon
+        BluetoothClass.Device.Major.AUDIO_VIDEO -> R.drawable.headphones_icon
+        BluetoothClass.Device.Major.WEARABLE -> R.drawable.watch_icon
+        else -> R.drawable.bluetooth_icon
     }
 }

@@ -5,6 +5,7 @@ import static android.bluetooth.BluetoothHidDevice.SUBCLASS1_KEYBOARD;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothHidDevice;
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
@@ -545,8 +546,11 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
             return;
         }
 
+        BluetoothClass bluetoothClass = device.getBluetoothClass();
+        int deviceClass = bluetoothClass == null ? 0 : bluetoothClass.getDeviceClass();
+
         devices.put(device.getAddress(), device);
-        ui.putDevice(device.getAddress(), name);
+        ui.putDevice(device.getAddress(), name, deviceClass);
     }
 
     @SuppressLint("MissingPermission")

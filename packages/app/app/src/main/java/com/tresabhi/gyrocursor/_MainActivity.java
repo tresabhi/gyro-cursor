@@ -78,7 +78,7 @@ public class _MainActivity extends Activity {
 
             nameView.setText(device);
             pairedContainer.addView(entry);
-            iconView.setImageResource(index++ % 2 == 0 ? R.drawable.mixed_icon : R.drawable.computer_icon);
+            iconView.setImageResource(index++ % 2 == 0 ? R.drawable.mixed_icon : R.drawable.laptop_icon);
         }
 
         BluetoothPermissionManager bluetoothPermissionManager = new BluetoothPermissionManager(this);
@@ -245,7 +245,7 @@ public class _MainActivity extends Activity {
         nameView.setText(name);
 
         iconView.setImageResource(
-                index % 2 == 0 ? R.drawable.mixed_icon : R.drawable.computer_icon
+                index % 2 == 0 ? R.drawable.mixed_icon : R.drawable.laptop_icon
         );
 
         entry.setOnClickListener(v -> {
