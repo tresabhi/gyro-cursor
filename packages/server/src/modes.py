@@ -52,15 +52,6 @@ def _binding(value):
     return [_combo(value)]
 
 
-_scroll = _binding(src.config_loader.SCROLL_PEDAL)
-_toggle = _binding(src.config_loader.TOGGLE_PEDALS)
-
-# Wire id -> combos for each click.
-_clicks = {
-    LEFT_CLICK_ID: _binding(src.config_loader.LEFT_CLICK_PEDAL),
-    RIGHT_CLICK_ID: _binding(src.config_loader.RIGHT_CLICK_PEDAL),
-}
-
 AXES = ("+x", "-x", "+y", "-y", "+z", "-z")
 
 
@@ -73,24 +64,49 @@ def _axis(name):
     return value
 
 
-_axes = (_axis("CURSOR_X_AXIS"), _axis("CURSOR_Y_AXIS"), _axis("SCROLL_AXIS"))
-
+_scroll = []
+_toggle = []
+# Wire id -> combos for each click.
+_clicks = {}
+_axes = ()
 # Every multi-pedal combo, so we can tell when one claims its pedals.
 _chords = []
+# Whether each toggle combo was active last time, to toggle on the edge.
+_toggle_was = []
 
-for _combos in [_scroll, _toggle] + list(_clicks.values()):
-    for _c in _combos:
-        if len(_c) > 1 and _c not in _chords:
-            _chords.append(_c)
+
+def _configure():
+    """Rebuilds the bindings from src.config_loader. Raises ValueError, before
+    changing anything, if a value is bad."""
+
+    global _scroll, _toggle, _clicks, _axes, _chords, _toggle_was
+
+    scroll = _binding(src.config_loader.SCROLL_PEDAL)
+    toggle = _binding(src.config_loader.TOGGLE_PEDALS)
+    clicks = {
+        LEFT_CLICK_ID: _binding(src.config_loader.LEFT_CLICK_PEDAL),
+        RIGHT_CLICK_ID: _binding(src.config_loader.RIGHT_CLICK_PEDAL),
+    }
+    axes = (_axis("CURSOR_X_AXIS"), _axis("CURSOR_Y_AXIS"), _axis("SCROLL_AXIS"))
+    chords = []
+
+    for combos in [scroll, toggle] + list(clicks.values()):
+        for c in combos:
+            if len(c) > 1 and c not in chords:
+                chords.append(c)
+
+    _scroll, _toggle, _clicks, _axes, _chords = scroll, toggle, clicks, axes, chords
+    _latched.clear()
+    # Pedals already held shouldn't toggle just because the binding changed.
+    _toggle_was = [_active(c) for c in _toggle]
+
 
 _held = [False] * len(PEDAL_INDICES)
 _enabled = True
 # Chords that went down together and still have a pedal held.
 _latched = []
-# Whether each toggle combo was active last time, to toggle on the edge.
-_toggle_was = [False] * len(_toggle)
 # Wire id -> whether the watch was told that click is down.
-_sent = {click_id: False for click_id in _clicks}
+_sent = {LEFT_CLICK_ID: False, RIGHT_CLICK_ID: False}
 
 
 def _active(combo):
@@ -120,6 +136,9 @@ def current():
         return "scroll"
 
     return "cursor"
+
+
+_configure()
 
 
 def _mode_message():
@@ -182,3 +201,16 @@ def handle(index, pressed):
         messages.append(_mode_message())
 
     return messages
+
+
+def reconfigure():
+    """Picks up changed bindings from src.config_loader and returns the
+    messages that bring the watch up to date. Raises ValueError, keeping the
+    old bindings, if a value is bad."""
+
+    _configure()
+
+    for click_id, combos in _clicks.items():
+        _sent[click_id] = _any_active(combos)
+
+    return sync_messages()

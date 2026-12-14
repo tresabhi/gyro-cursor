@@ -1,4 +1,7 @@
 # Copy this file to config.py and edit it. config.py is git-ignored.
+# Edits to config.py are picked up within a second while the server is running,
+# no restart needed. SERVER_SSID, SERVER_PASSWORD and SERVER_PORT restart the
+# board when they change; the IP timeout settings only matter at startup.
 
 SERVER_SSID = "Gyro Cursor"
 SERVER_PASSWORD = "applesauce"  # must be at least 8 characters
@@ -19,7 +22,7 @@ SCROLL_PEDAL = "left"  # hold to scroll instead of moving the cursor
 TOGGLE_PEDALS = ("left", "right")  # turns the cursor on/off each time it goes down
 
 # seconds the cursor stays still after a click, so it doesn't turn into a drag
-CLICK_FREEZE = 0.25
+CLICK_FREEZE = 0.125
 
 # Which of the watch's rotation axes drives each motion: "+x", "-x", "+y",
 # "-y", "+z" or "-z". Rotating the positive way (counterclockwise looking down
