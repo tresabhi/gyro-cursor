@@ -3,6 +3,9 @@ package com.tresabhi.gyrocursor.ui
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import android.bluetooth.BluetoothClass
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -19,11 +23,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +57,7 @@ import com.tresabhi.gyrocursor.ui.theme.GyroCursorTheme
 import com.tresabhi.gyrocursor.ui.theme.StatusGood
 import com.tresabhi.gyrocursor.ui.theme.StatusPending
 import java.util.function.Consumer
+import kotlinx.coroutines.launch
 
 enum class Tone { GOOD, PENDING, BAD }
 
@@ -78,10 +85,15 @@ class MainUiState {
     }
 }
 
-fun showMainScreen(activity: ComponentActivity, state: MainUiState, onDeviceClick: Consumer<String>) {
+fun showMainScreen(
+    activity: ComponentActivity,
+    state: MainUiState,
+    onModeClick: Runnable,
+    onDeviceClick: Consumer<String>,
+) {
     activity.setContent {
         GyroCursorTheme {
-            MainScreen(state) { onDeviceClick.accept(it) }
+            MainScreen(state, onModeClick = { onModeClick.run() }) { onDeviceClick.accept(it) }
         }
     }
 }
@@ -95,10 +107,14 @@ private fun Tone.color(): Color = when (this) {
 
 private fun String.sentenceCase(): String = replaceFirstChar { it.uppercase() }
 
+// header, 3 status cards and the "Devices" header come before the first device
+private const val FIRST_DEVICE_INDEX = 5
+
 @Composable
-fun MainScreen(state: MainUiState, onDeviceClick: (String) -> Unit) {
+fun MainScreen(state: MainUiState, onModeClick: () -> Unit, onDeviceClick: (String) -> Unit) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    val scope = rememberCoroutineScope()
 
     AppScaffold {
         ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -119,9 +135,23 @@ fun MainScreen(state: MainUiState, onDeviceClick: (String) -> Unit) {
                     }
                 }
 
-                item { StatusCard("Mode", state.mode, spec) }
-                item { StatusCard("Bluetooth HID", state.hid, spec) }
-                item { StatusCard("Pedals", state.pedals, spec) }
+                item { StatusCard("Mode", state.mode, spec, onModeClick) }
+                item {
+                    StatusCard("Bluetooth HID", state.hid, spec) {
+                        scope.launch { listState.animateScrollToItem(FIRST_DEVICE_INDEX) }
+                    }
+                }
+                item {
+                    val context = LocalContext.current
+
+                    StatusCard("Pedals", state.pedals, spec) {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                        } catch (e: ActivityNotFoundException) {
+                            context.startActivity(Intent(Settings.ACTION_SETTINGS))
+                        }
+                    }
+                }
 
                 item {
                     ListHeader(
@@ -162,9 +192,12 @@ private fun TransformingLazyColumnItemScope.StatusCard(
     label: String,
     status: Status,
     spec: TransformationSpec,
+    onClick: () -> Unit = {},
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        onClick = onClick,
+        // any explicit min height stops Card's built-in defaultMinSize, so it hugs its content
+        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec).heightIn(min = 1.dp),
         transformation = SurfaceTransformation(spec),
     ) {
         Row(

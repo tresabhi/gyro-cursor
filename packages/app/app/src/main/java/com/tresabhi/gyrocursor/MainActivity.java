@@ -197,6 +197,8 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
 
     // set by the server; only changed on the HID thread
     private volatile Mode mode = Mode.CURSOR;
+    // HID thread only: what tapping the mode card returns to from off
+    private Mode resumeMode = Mode.CURSOR;
     // HID thread only: tilt since scroll mode started, and leftover
     // fractional wheel ticks
     private double scrollAngleDeg = 0;
@@ -472,7 +474,7 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
     }
 
     private void createUI() {
-        MainScreenKt.showMainScreen(this, ui, address -> {
+        MainScreenKt.showMainScreen(this, ui, () -> hidHandler.post(this::toggleMode), address -> {
             BluetoothDevice device = devices.get(address);
 
             if (device == null) {
@@ -774,6 +776,17 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
             hidHandler.postAtTime(this, (long) nextMouseUpdateMs);
         }
     };
+
+    @SuppressLint("MissingPermission")
+    // HID thread only
+    private void toggleMode() {
+        if (mode == Mode.OFF) {
+            setMode(resumeMode);
+        } else {
+            resumeMode = mode;
+            setMode(Mode.OFF);
+        }
+    }
 
     // HID thread only
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
