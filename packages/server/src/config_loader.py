@@ -9,6 +9,9 @@ KEYS = [
     "SCROLL_PEDAL",
     "TOGGLE_PEDALS",
     "CLICK_FREEZE",
+    "CURSOR_X_AXIS",
+    "CURSOR_Y_AXIS",
+    "SCROLL_AXIS",
 ]
 
 _defaults = {}

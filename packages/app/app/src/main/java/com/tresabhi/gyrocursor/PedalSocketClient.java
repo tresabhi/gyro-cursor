@@ -45,6 +45,8 @@ public class PedalSocketClient {
 
         void onClickFreezeChanged(long ms);
 
+        void onAxesChanged(String cursorX, String cursorY, String scroll);
+
         void onConnectionChanged(boolean connected);
 
         // called from background threads
@@ -253,6 +255,11 @@ public class PedalSocketClient {
                 Log.w(TAG, "Bad click_freeze message: " + line);
             }
 
+            return;
+        }
+
+        if (parts.length == 4 && parts[0].equals("axes")) {
+            listener.onAxesChanged(parts[1], parts[2], parts[3]);
             return;
         }
 

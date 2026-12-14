@@ -175,7 +175,6 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private SensorManager sensorManager;
     private Sensor gyroscopeSensor;
-    private Sensor gravitySensor;
     private HandlerThread hidThread;
     private Handler hidHandler;
 
@@ -208,18 +207,14 @@ public class MainActivity extends Activity implements SensorEventListener {
     // the magnitude matters for this one
     private volatile Vector3 gyroscope_vec = new Vector3();
 
-    // phone-fixed front vector; needs to be customizable later
-    private volatile Vector3 phone_front_vec = new Vector3(0, 1, 0);
-    // ground-fixed front vector
-    private volatile Vector3 ground_front_vec = new Vector3(0, 1, 0);
-    // ground fixed, phone oriented right hand vector
-    private volatile Vector3 ground_right_vec = new Vector3(1, 0, 0);
-    // ground fixed gravity vector
-    private volatile Vector3 ground_gravity_vec = new Vector3(0, -1, 0);
+    // which gyroscope axis drives cursor x, cursor y and the scroll wheel,
+    // as sign * (1 + axis index); the server overrides these on connect
+    private volatile int cursorXAxis = -3;
+    private volatile int cursorYAxis = -1;
+    private volatile int scrollAxis = 1;
 
     private TextView statusTextView;
     private LinearLayout rootLayoutView;
-    private boolean choosingFront = false;
     private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
         @Override
         public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean registered) {
@@ -322,7 +317,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
 
         gyroscopeSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
 
         hidThread = new HandlerThread("hid-report-thread");
         hidThread.start();
@@ -371,6 +365,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             @Override
             public void onClickFreezeChanged(long ms) {
                 clickFreezeNs = ms * 1_000_000L;
+            }
+
+            @Override
+            public void onAxesChanged(String cursorX, String cursorY, String scroll) {
+                int x = parseAxis(cursorX);
+                int y = parseAxis(cursorY);
+                int sc = parseAxis(scroll);
+
+                if (x == 0 || y == 0 || sc == 0) {
+                    Log.w(TAG, "Bad axes: " + cursorX + " " + cursorY + " " + scroll);
+                    return;
+                }
+
+                cursorXAxis = x;
+                cursorYAxis = y;
+                scrollAxis = sc;
             }
 
             @SuppressLint("MissingPermission")
@@ -615,76 +625,10 @@ public class MainActivity extends Activity implements SensorEventListener {
         params.setMargins(0, 0, 0, 16);
         deviceButton.setLayoutParams(params);
 
-        deviceButton.setOnClickListener(v -> onDeviceSelected(device));
+        deviceButton.setOnClickListener(v -> proceedWithDevice(device));
 
         deviceButtons.put(device.getAddress(), deviceButton);
         deviceContainerLayout.addView(deviceButton);
-    }
-
-    private void onDeviceSelected(BluetoothDevice device) {
-        showFrontChooser(device);
-    }
-
-    // lets the user pick which of the phone's 6 axis directions points "front"
-    private void showFrontChooser(BluetoothDevice device) {
-        choosingFront = true;
-
-        LinearLayout chooser = new LinearLayout(this);
-        chooser.setOrientation(LinearLayout.VERTICAL);
-        chooser.setBackgroundColor(Color.parseColor("#F5F5F7"));
-        chooser.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        chooser.setPadding(32, 32, 32, 32);
-        ViewCompat.setOnApplyWindowInsetsListener(chooser, (v, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(32 + bars.left, 32 + bars.top, 32 + bars.right, 32 + bars.bottom);
-            return WindowInsetsCompat.CONSUMED;
-        });
-
-        String[] labels = {"+X", "+Y", "+Z", "-X", "-Y", "-Z"};
-        double[][] vectors = {
-                {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
-                {-1, 0, 0}, {0, -1, 0}, {0, 0, -1}
-        };
-
-        // 2 rows x 3 columns
-        for (int row = 0; row < 2; row++) {
-            LinearLayout rowLayout = new LinearLayout(this);
-            rowLayout.setOrientation(LinearLayout.HORIZONTAL);
-            for (int col = 0; col < 3; col++) {
-                final double[] vec = vectors[row * 3 + col];
-                Button btn = new Button(this);
-                btn.setText(labels[row * 3 + col]);
-                btn.setOnClickListener(v -> {
-                    phone_front_vec.set(vec[0], vec[1], vec[2]);
-                    choosingFront = false;
-                    setContentView(rootLayoutView);
-                    proceedWithDevice(device);
-                });
-                rowLayout.addView(btn, new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-            }
-            chooser.addView(rowLayout);
-        }
-
-        Button cancel = new Button(this);
-        cancel.setText("Cancel");
-        cancel.setOnClickListener(v -> onBackPressed());
-        chooser.addView(cancel);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(chooser);
-        setContentView(scroll);
-    }
-
-    @Override
-    public void onBackPressed() {
-        if (choosingFront) {
-            choosingFront = false;
-            setContentView(rootLayoutView);
-            return;
-        }
-        super.onBackPressed();
     }
 
     @SuppressLint("MissingPermission")
@@ -821,7 +765,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void startSensors() {
         if (gyroscopeSensor != null) {
             sensorManager.registerListener(this, gyroscopeSensor, SensorManager.SENSOR_DELAY_GAME);
-            sensorManager.registerListener(this, gravitySensor, SensorManager.SENSOR_DELAY_GAME);
         }
 
         if (!mouseLoopRunning) {
@@ -845,25 +788,35 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     public void onSensorChanged(SensorEvent event) {
-        switch (event.sensor.getType()) {
-            case Sensor.TYPE_GYROSCOPE:
-                gyroscope_vec.set(event.values);
-                break;
+        if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
+            gyroscope_vec.set(event.values);
+        }
+    }
 
-            case Sensor.TYPE_GRAVITY:
-                // andriod gravity sensor points opposite to the direction of
-                // gravity; the abstraction of "down" is better so we amend
-                // this
-
-                ground_gravity_vec
-                        .set(event.values)
-                        .multiply(-1)
-                        .normalize();
-                break;
+    // "+x" -> 1, "-z" -> -3, etc.; 0 if malformed
+    static int parseAxis(String axis) {
+        if (axis.length() != 2) {
+            return 0;
         }
 
-        ground_right_vec.copy(ground_gravity_vec.cross(phone_front_vec)).normalize();
-        ground_front_vec.copy(ground_right_vec.cross(ground_gravity_vec)).normalize();
+        int sign = axis.charAt(0) == '+' ? 1 : axis.charAt(0) == '-' ? -1 : 0;
+        int index = "xyz".indexOf(axis.charAt(1));
+
+        return index < 0 ? 0 : sign * (index + 1);
+    }
+
+    // angular velocity (rad/s) about the given signed axis
+    private static double axisRate(Vector3 v, int axis) {
+        double value;
+
+        switch (Math.abs(axis)) {
+            case 1: value = v.x; break;
+            case 2: value = v.y; break;
+            case 3: value = v.z; break;
+            default: return 0;
+        }
+
+        return Math.signum(axis) * value;
     }
 
     private final Runnable mouseRunnable = new Runnable() {
@@ -946,7 +899,8 @@ public class MainActivity extends Activity implements SensorEventListener {
             return;
         }
 
-        Vector3 displacement = new Vector3(gyroscope_vec.z, gyroscope_vec.x, 0)
+        Vector3 gyro = gyroscope_vec;
+        Vector3 displacement = new Vector3(axisRate(gyro, cursorXAxis), axisRate(gyro, cursorYAxis), 0)
                 .multiply(sensitivity)
                 .multiply(deltaTime);
         smooth.add(displacement);
@@ -954,16 +908,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         Vector3 quantized = smooth.clone().__cursorQuantize();
 
         smooth.subtract(quantized);
-        quantized.multiply(-1).__cursorClamp();
+        quantized.__cursorClamp();
 
         sendHidReport((byte) quantized.x, (byte) quantized.y);
     }
 
-    // the same rotation that moves the cursor vertically, integrated into an
-    // angle; scroll speed grows with how far past the deadzone it is
+    // rotation about scrollAxis, integrated into an angle; scroll speed grows
+    // with how far past the deadzone it is
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private void processScroll(float deltaTime) {
-        scrollAngleDeg += Math.toDegrees(gyroscope_vec.x) * deltaTime;
+        scrollAngleDeg += Math.toDegrees(axisRate(gyroscope_vec, scrollAxis)) * deltaTime;
 
         double excessDeg = Math.abs(scrollAngleDeg) - SCROLL_DEADZONE_DEG;
 
@@ -973,7 +927,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             return;
         }
 
-        // positive x rotation moves the cursor up, so it scrolls up too
+        // positive wheel ticks scroll up
         scrollTicks += Math.signum(scrollAngleDeg) * excessDeg
                 * SCROLL_TICKS_PER_SEC_PER_DEG * deltaTime;
 

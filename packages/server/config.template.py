@@ -18,6 +18,15 @@ RIGHT_CLICK_PEDAL = "right"  # held down = right mouse button held down
 SCROLL_PEDAL = "left"  # hold to scroll instead of moving the cursor
 TOGGLE_PEDALS = ("left", "right")  # turns the cursor on/off each time it goes down
 
-CLICK_FREEZE = (
-    0.25  # seconds the cursor stays still after a click, so it doesn't turn into a drag
-)
+# seconds the cursor stays still after a click, so it doesn't turn into a drag
+CLICK_FREEZE = 0.25
+
+# Which of the watch's rotation axes drives each motion: "+x", "-x", "+y",
+# "-y", "+z" or "-z". Rotating the positive way (counterclockwise looking down
+# that axis) moves the cursor right / down, or scrolls up. Flip the sign to
+# invert a direction.
+# See standard coordinate axis on StackOverflow:
+# https://stackoverflow.com/q/32987348/12294756
+CURSOR_X_AXIS = "-z"
+CURSOR_Y_AXIS = "-x"
+SCROLL_AXIS = "+x"

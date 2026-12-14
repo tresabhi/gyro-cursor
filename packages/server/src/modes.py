@@ -61,6 +61,20 @@ _clicks = {
     RIGHT_CLICK_ID: _binding(src.config_loader.RIGHT_CLICK_PEDAL),
 }
 
+AXES = ("+x", "-x", "+y", "-y", "+z", "-z")
+
+
+def _axis(name):
+    value = getattr(src.config_loader, name)
+
+    if value not in AXES:
+        raise ValueError(f"Bad {name} {value!r}; use one of {list(AXES)}")
+
+    return value
+
+
+_axes = (_axis("CURSOR_X_AXIS"), _axis("CURSOR_Y_AXIS"), _axis("SCROLL_AXIS"))
+
 # Every multi-pedal combo, so we can tell when one claims its pedals.
 _chords = []
 
@@ -121,6 +135,7 @@ def sync_messages():
 
     messages = [
         f"click_freeze {round(src.config_loader.CLICK_FREEZE * 1000)}",
+        "axes " + " ".join(_axes),
         _mode_message(),
     ]
 
