@@ -372,12 +372,20 @@ public class MainActivity extends Activity implements SensorEventListener {
             public void onConnectionChanged(boolean connected) {
                 Log.d(TAG, "Pedal server " + (connected ? "connected" : "disconnected"));
 
+                if (connected) {
+                    return;
+                }
+
                 // don't leave the button stuck down if the link drops mid-press
-                if (!connected && (isLeftDown || isRightDown)) {
+                if (isLeftDown || isRightDown) {
                     isLeftDown = false;
                     isRightDown = false;
                     hidHandler.post(() -> sendHidReport((byte) 0, (byte) 0));
                 }
+
+                // without the server nothing can leave off or scroll, so fall
+                // back to a plain cursor; the server resyncs on reconnect
+                hidHandler.post(() -> setMode(Mode.CURSOR));
             }
         });
         pedalSocketClient.start();
