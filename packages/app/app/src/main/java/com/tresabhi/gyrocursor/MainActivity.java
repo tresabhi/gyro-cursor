@@ -50,7 +50,6 @@ public class MainActivity extends ComponentActivity {
     protected void onResume() {
         super.onResume();
 
-        // also restarts it after it was stopped from its notification
         if (BluetoothPermissionManager.hasBluetooth(this)) {
             GyroService.start(this);
         }

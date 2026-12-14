@@ -22,10 +22,6 @@ public class BluetoothPermissionManager {
             Manifest.permission.BLUETOOTH_ADVERTISE
     };
 
-    // optional: without it the foreground service still runs, its
-    // notification just stays hidden
-    private static final String NOTIFICATION_PERMISSION = Manifest.permission.POST_NOTIFICATIONS;
-
     private final Activity activity;
 
     public BluetoothPermissionManager(Activity activity) {
@@ -60,11 +56,7 @@ public class BluetoothPermissionManager {
 
         boolean bluetoothGranted = permissionsToRequest.isEmpty();
 
-        if (!isGranted(activity, NOTIFICATION_PERMISSION)) {
-            permissionsToRequest.add(NOTIFICATION_PERMISSION);
-        }
-
-        if (!permissionsToRequest.isEmpty()) {
+        if (!bluetoothGranted) {
             ActivityCompat.requestPermissions(
                     activity,
                     permissionsToRequest.toArray(new String[0]),

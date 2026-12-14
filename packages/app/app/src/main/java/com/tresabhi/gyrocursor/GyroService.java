@@ -7,7 +7,6 @@ import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.app.Service;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
@@ -51,7 +50,6 @@ public class GyroService extends Service implements SensorEventListener {
 
     private static final String TAG = "GyroCursor";
 
-    private static final String ACTION_STOP = "com.tresabhi.gyrocursor.STOP";
     private static final String CHANNEL_ID = "gyro_service";
     private static final int NOTIFICATION_ID = 1;
 
@@ -70,11 +68,9 @@ public class GyroService extends Service implements SensorEventListener {
     }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private NotificationManager notificationManager;
     // keeps the CPU, and with it the sensor and report loop, running with the
     // screen off while a host is connected
     private PowerManager.WakeLock wakeLock;
-    private volatile boolean destroyed = false;
 
     // scroll: tilt (degrees, relative to where scroll started) inside which nothing scrolls
 
@@ -352,13 +348,14 @@ public class GyroService extends Service implements SensorEventListener {
 
         instance = this;
 
-        notificationManager = getSystemService(NotificationManager.class);
-        notificationManager.createNotificationChannel(new NotificationChannel(
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
                 CHANNEL_ID, "Running in background", NotificationManager.IMPORTANCE_LOW));
 
         // must be foreground before anything else; the connectedDevice type
-        // needs the Bluetooth permissions, which the activity checks first
-        startForeground(NOTIFICATION_ID, buildNotification(ui.getHid().getValue()),
+        // needs the Bluetooth permissions, which the activity checks first.
+        // Android requires a notification, but without POST_NOTIFICATIONS it
+        // never shows in the shade
+        startForeground(NOTIFICATION_ID, buildNotification(),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
 
         PowerManager powerManager = getSystemService(PowerManager.class);
@@ -483,12 +480,6 @@ public class GyroService extends Service implements SensorEventListener {
     // comes to the front
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-
         if (hidDeviceProfile != null && !hidRegistered) {
             registerHidApp();
         }
@@ -505,20 +496,10 @@ public class GyroService extends Service implements SensorEventListener {
         mainHandler.post(action);
     }
 
-    private Notification buildNotification(String text) {
-        PendingIntent open = PendingIntent.getActivity(this, 0,
-                new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, GyroService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
-
+    private Notification buildNotification() {
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.bluetooth_icon)
                 .setContentTitle(getString(R.string.app_name))
-                .setContentText(text)
-                .setContentIntent(open)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
                 .build();
     }
 
@@ -572,10 +553,6 @@ public class GyroService extends Service implements SensorEventListener {
 
     private void showHid(String value, Tone tone) {
         ui.setHid(new Status(value, tone));
-
-        if (!destroyed) {
-            notificationManager.notify(NOTIFICATION_ID, buildNotification(value));
-        }
     }
 
     private void showMode(Mode m) {
@@ -986,7 +963,6 @@ public class GyroService extends Service implements SensorEventListener {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        destroyed = true;
         instance = null;
         stopSensors();
         if (pedalSocketClient != null) {
