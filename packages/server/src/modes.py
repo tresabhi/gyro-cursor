@@ -1,28 +1,108 @@
-# Turns raw pedal changes into what the watch should do. Two independent
-# states feed the mode the watch sees:
-#   enabled: toggled by pressing left and right together ("off" when False)
-#   scroll:  true while the left pedal is held ("scroll" vs "cursor")
-# The middle pedal is left click and the right pedal is right click.
+# Turns raw pedal changes into what the watch should do. Which pedals do what
+# comes from config.py, where every binding is one of:
+#   "middle"                   one pedal
+#   ("left", "right")          a chord: all of these held together
+#   ["middle", ("left", "right")]  alternatives: any one of them
+#   None or []                 unbound
+# Three actions:
+#   LEFT_CLICK_PEDAL / RIGHT_CLICK_PEDAL: mouse button held while active
+#   SCROLL_PEDAL:  scroll instead of moving the cursor while active
+#   TOGGLE_PEDALS: turn the cursor on/off each time it becomes active
+# Once a chord is complete, its pedals belong to it until all of them are
+# back up, so a chord never leaks into a smaller binding sharing its pedals.
+
+import src.config_loader
 
 # Stream Deck Pedal: 0 = left, 1 = middle, 2 = right
-LEFT = 0
-MIDDLE = 1
-RIGHT = 2
+PEDAL_INDICES = {"left": 0, "middle": 1, "right": 2}
 
-_held = [False, False, False]
+# What the watch expects in "pedal <id> <0|1>": 1 = left click, 2 = right click.
+LEFT_CLICK_ID = 1
+RIGHT_CLICK_ID = 2
+
+
+def _pedal_index(name):
+    if name not in PEDAL_INDICES:
+        raise ValueError(f"Unknown pedal {name!r}; use one of {list(PEDAL_INDICES)}")
+
+    return PEDAL_INDICES[name]
+
+
+def _combo(value):
+    """A pedal name or a tuple of them -> tuple of pedal indices."""
+
+    if isinstance(value, str):
+        return (_pedal_index(value),)
+
+    if isinstance(value, tuple) and len(value) > 0:
+        return tuple(_pedal_index(name) for name in value)
+
+    raise ValueError(f"Bad pedal binding {value!r}; use a name or a tuple of names")
+
+
+def _binding(value):
+    """A config value -> list of combos, any of which triggers the action."""
+
+    if value is None:
+        return []
+
+    if isinstance(value, list):
+        return [_combo(item) for item in value]
+
+    return [_combo(value)]
+
+
+_scroll = _binding(src.config_loader.SCROLL_PEDAL)
+_toggle = _binding(src.config_loader.TOGGLE_PEDALS)
+
+# Wire id -> combos for each click.
+_clicks = {
+    LEFT_CLICK_ID: _binding(src.config_loader.LEFT_CLICK_PEDAL),
+    RIGHT_CLICK_ID: _binding(src.config_loader.RIGHT_CLICK_PEDAL),
+}
+
+# Every multi-pedal combo, so we can tell when one claims its pedals.
+_chords = []
+
+for _combos in [_scroll, _toggle] + list(_clicks.values()):
+    for _c in _combos:
+        if len(_c) > 1 and _c not in _chords:
+            _chords.append(_c)
+
+_held = [False] * len(PEDAL_INDICES)
 _enabled = True
-# Left and right went down together; neither scrolls nor clicks until both
-# are back up, so the toggle doesn't leak into other actions.
-_chorded = False
-# Whether the watch was told the right pedal (right click) is down.
-_right_sent = False
+# Chords that went down together and still have a pedal held.
+_latched = []
+# Whether each toggle combo was active last time, to toggle on the edge.
+_toggle_was = [False] * len(_toggle)
+# Wire id -> whether the watch was told that click is down.
+_sent = {click_id: False for click_id in _clicks}
+
+
+def _active(combo):
+    if not all(_held[i] for i in combo):
+        return False
+
+    # A latched chord overlapping this combo but not inside it owns the pedals.
+    for chord in _latched:
+        overlaps = any(i in combo for i in chord)
+        inside = all(i in combo for i in chord)
+
+        if overlaps and not inside:
+            return False
+
+    return True
+
+
+def _any_active(combos):
+    return any(_active(c) for c in combos)
 
 
 def current():
     if not _enabled:
         return "off"
 
-    if _held[LEFT] and not _chorded:
+    if _any_active(_scroll):
         return "scroll"
 
     return "cursor"
@@ -32,54 +112,55 @@ def _mode_message():
     return f"mode {current()}"
 
 
-def _pedal_message(index, pressed):
-    return f"pedal {index} {1 if pressed else 0}"
+def _click_message(click_id, pressed):
+    return f"pedal {click_id} {1 if pressed else 0}"
 
 
 def sync_messages():
     """Everything a freshly connected watch needs to match our state."""
 
-    return [
+    messages = [
+        f"click_freeze {round(src.config_loader.CLICK_FREEZE * 1000)}",
         _mode_message(),
-        _pedal_message(MIDDLE, _held[MIDDLE]),
-        _pedal_message(RIGHT, _right_sent),
     ]
+
+    for click_id in _clicks:
+        messages.append(_click_message(click_id, _sent[click_id]))
+
+    return messages
 
 
 def handle(index, pressed):
     """Applies one pedal change and returns the messages to send."""
 
-    global _enabled, _chorded, _right_sent
+    global _enabled
 
     before = current()
     messages = []
 
     _held[index] = pressed
 
-    if index == MIDDLE:
-        messages.append(_pedal_message(MIDDLE, pressed))
+    # Release chords once all their pedals are up, then latch new ones.
+    _latched[:] = [c for c in _latched if any(_held[i] for i in c)]
 
-    elif pressed and _held[LEFT] and _held[RIGHT]:
-        if not _chorded:
-            _chorded = True
+    for chord in _chords:
+        if chord not in _latched and all(_held[i] for i in chord):
+            _latched.append(chord)
+
+    for n, combo in enumerate(_toggle):
+        now = _active(combo)
+
+        if now and not _toggle_was[n]:
             _enabled = not _enabled
 
-            # Right went down first and already clicked; let go of it.
-            if _right_sent:
-                _right_sent = False
-                messages.append(_pedal_message(RIGHT, False))
+        _toggle_was[n] = now
 
-    elif index == RIGHT:
-        if pressed and not _chorded:
-            _right_sent = True
-            messages.append(_pedal_message(RIGHT, True))
+    for click_id, combos in _clicks.items():
+        want = _any_active(combos)
 
-        elif not pressed and _right_sent:
-            _right_sent = False
-            messages.append(_pedal_message(RIGHT, False))
-
-    if not _held[LEFT] and not _held[RIGHT]:
-        _chorded = False
+        if want != _sent[click_id]:
+            _sent[click_id] = want
+            messages.append(_click_message(click_id, want))
 
     if current() != before:
         print(f"Mode: {current()}")

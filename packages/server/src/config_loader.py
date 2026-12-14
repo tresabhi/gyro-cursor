@@ -4,6 +4,11 @@ KEYS = [
     "SERVER_IP_TIMEOUT",
     "SERVER_IP_POLL_INTERVAL",
     "SERVER_PORT",
+    "LEFT_CLICK_PEDAL",
+    "RIGHT_CLICK_PEDAL",
+    "SCROLL_PEDAL",
+    "TOGGLE_PEDALS",
+    "CLICK_FREEZE",
 ]
 
 _defaults = {}

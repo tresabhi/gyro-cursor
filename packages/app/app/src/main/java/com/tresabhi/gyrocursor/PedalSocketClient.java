@@ -29,13 +29,26 @@ public class PedalSocketClient {
     private static final int CONNECT_TIMEOUT_MS = 3000;
     private static final long RETRY_DELAY_MS = 1000;
 
+    public enum Status {
+        // not connected to the server's access point
+        WAITING_FOR_WIFI,
+        // on the access point, but the TCP socket isn't up yet
+        CONNECTING,
+        CONNECTED,
+    }
+
     public interface Listener {
         void onPedalChanged(int index, boolean pressed);
 
         // "off", "cursor" or "scroll"; the server owns this state
         void onModeChanged(String mode);
 
+        void onClickFreezeChanged(long ms);
+
         void onConnectionChanged(boolean connected);
+
+        // called from background threads
+        void onStatusChanged(Status status);
     }
 
     private final ConnectivityManager connectivityManager;
@@ -68,6 +81,7 @@ public class PedalSocketClient {
             synchronized (lock) {
                 if (network.equals(wifiNetwork)) {
                     wifiNetwork = null;
+                    listener.onStatusChanged(Status.WAITING_FOR_WIFI);
                 }
             }
 
@@ -91,6 +105,7 @@ public class PedalSocketClient {
 
         running = true;
         wifiLock.acquire();
+        listener.onStatusChanged(Status.WAITING_FOR_WIFI);
 
         // The access point has no internet, so without an explicit request
         // Android (and Wear OS's Bluetooth proxy) would route traffic
@@ -165,6 +180,8 @@ public class PedalSocketClient {
                 return;
             }
 
+            listener.onStatusChanged(Status.CONNECTING);
+
             try {
                 connectAndRead(network);
             } catch (IOException e) {
@@ -173,6 +190,10 @@ public class PedalSocketClient {
 
             closeSocket();
             listener.onConnectionChanged(false);
+
+            synchronized (lock) {
+                listener.onStatusChanged(wifiNetwork == null ? Status.WAITING_FOR_WIFI : Status.CONNECTING);
+            }
 
             if (!running) {
                 return;
@@ -198,6 +219,7 @@ public class PedalSocketClient {
 
         Log.d(TAG, "Connected to " + SERVER_HOST + ":" + SERVER_PORT);
         listener.onConnectionChanged(true);
+        listener.onStatusChanged(Status.CONNECTED);
 
         BufferedReader reader = new BufferedReader(
                 new InputStreamReader(newSocket.getInputStream(), StandardCharsets.US_ASCII));
@@ -219,6 +241,16 @@ public class PedalSocketClient {
                 listener.onPedalChanged(index, pressed);
             } catch (NumberFormatException e) {
                 Log.w(TAG, "Bad pedal message: " + line);
+            }
+
+            return;
+        }
+
+        if (parts.length == 2 && parts[0].equals("click_freeze")) {
+            try {
+                listener.onClickFreezeChanged(Long.parseLong(parts[1]));
+            } catch (NumberFormatException e) {
+                Log.w(TAG, "Bad click_freeze message: " + line);
             }
 
             return;

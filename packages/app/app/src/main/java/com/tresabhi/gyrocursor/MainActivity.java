@@ -60,8 +60,8 @@ public class MainActivity extends Activity implements SensorEventListener {
     private static final int RIGHT_CLICK_PEDAL = 2;
 
     // cursor stays still this long after a button goes down, so a click
-    // doesn't turn into an accidental drag
-    private static final long CLICK_FREEZE_NS = 250_000_000L;
+    // doesn't turn into an accidental drag; the server overrides it on connect
+    private volatile long clickFreezeNs = 250_000_000L;
 
     // scroll: tilt (degrees, relative to the angle when scroll mode started)
     // inside which nothing scrolls, and how fast it scrolls past that
@@ -203,6 +203,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private double scrollAngleDeg = 0;
     private double scrollTicks = 0;
     private TextView modeTextView;
+    private TextView pedalStatusTextView;
 
     // the magnitude matters for this one
     private volatile Vector3 gyroscope_vec = new Vector3();
@@ -367,6 +368,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 hidHandler.post(() -> setMode(newMode));
             }
 
+            @Override
+            public void onClickFreezeChanged(long ms) {
+                clickFreezeNs = ms * 1_000_000L;
+            }
+
             @SuppressLint("MissingPermission")
             @Override
             public void onConnectionChanged(boolean connected) {
@@ -386,6 +392,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                 // without the server nothing can leave off or scroll, so fall
                 // back to a plain cursor; the server resyncs on reconnect
                 hidHandler.post(() -> setMode(Mode.CURSOR));
+            }
+
+            @Override
+            public void onStatusChanged(PedalSocketClient.Status status) {
+                runOnUiThread(() -> showPedalStatus(status));
             }
         });
         pedalSocketClient.start();
@@ -470,6 +481,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         modeTextView.setTextColor(Color.DKGRAY);
         rootLayout.addView(modeTextView);
 
+        pedalStatusTextView = new TextView(this);
+        pedalStatusTextView.setTextSize(16);
+        pedalStatusTextView.setPadding(0, 16, 0, 0);
+        rootLayout.addView(pedalStatusTextView);
+        showPedalStatus(PedalSocketClient.Status.WAITING_FOR_WIFI);
+
         Button scanButton = new Button(this);
         scanButton.setText("Scan for Devices");
         scanButton.setOnClickListener(v -> startDeviceDiscovery());
@@ -541,6 +558,25 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         rootLayoutView = rootLayout;
         setContentView(rootLayout);
+    }
+
+    private void showPedalStatus(PedalSocketClient.Status status) {
+        switch (status) {
+            case WAITING_FOR_WIFI:
+                pedalStatusTextView.setText("Pedals: not connected to Wi-Fi");
+                pedalStatusTextView.setTextColor(Color.parseColor("#C62828"));
+                break;
+
+            case CONNECTING:
+                pedalStatusTextView.setText("Pedals: on Wi-Fi, connecting to server...");
+                pedalStatusTextView.setTextColor(Color.parseColor("#EF6C00"));
+                break;
+
+            case CONNECTED:
+                pedalStatusTextView.setText("Pedals: connected");
+                pedalStatusTextView.setTextColor(Color.parseColor("#2E7D32"));
+                break;
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -903,7 +939,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         long pressNs = lastPressNs;
 
-        if (pressNs != 0L && System.nanoTime() - pressNs < CLICK_FREEZE_NS) {
+        if (pressNs != 0L && System.nanoTime() - pressNs < clickFreezeNs) {
             // drop the motion entirely so it doesn't jump once the freeze ends
             smooth.set(0, 0, 0);
             sendHidReport((byte) 0, (byte) 0);
