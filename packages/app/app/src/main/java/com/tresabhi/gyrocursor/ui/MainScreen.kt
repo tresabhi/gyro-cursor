@@ -65,7 +65,7 @@ data class Status(val value: String, val tone: Tone)
 
 data class DeviceEntry(val address: String, val name: String, val deviceClass: Int)
 
-// written from the UI thread by MainActivity, read by Compose
+// written from the UI thread by GyroService, read by Compose
 class MainUiState {
     var hid by mutableStateOf(Status("initializing...", Tone.PENDING))
     var mode by mutableStateOf(Status("cursor", Tone.GOOD))

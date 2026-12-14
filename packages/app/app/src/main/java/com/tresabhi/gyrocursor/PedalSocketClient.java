@@ -11,6 +11,8 @@ import android.util.Log;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -28,6 +30,13 @@ public class PedalSocketClient {
 
     private static final int CONNECT_TIMEOUT_MS = 3000;
     private static final long RETRY_DELAY_MS = 1000;
+
+    // The low-latency Wi-Fi lock only works while the app is in front with
+    // the screen on; otherwise the radio dozes after a short idle spell and
+    // the access point holds pedal messages until its next beacon (100ms+).
+    // Sending something this often keeps the radio from going idle. The
+    // server doesn't listen for UDP, so the packets are just dropped.
+    private static final long KEEPALIVE_INTERVAL_MS = 20;
 
     public enum Status {
         // not connected to the server's access point
@@ -223,12 +232,37 @@ public class PedalSocketClient {
         listener.onConnectionChanged(true);
         listener.onStatusChanged(Status.CONNECTED);
 
-        BufferedReader reader = new BufferedReader(
-                new InputStreamReader(newSocket.getInputStream(), StandardCharsets.US_ASCII));
-        String line;
+        Thread keepalive = new Thread(() -> runKeepalive(network, newSocket), "pedal-keepalive-thread");
+        keepalive.start();
 
-        while (running && (line = reader.readLine()) != null) {
-            handleLine(line.trim());
+        try {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(newSocket.getInputStream(), StandardCharsets.US_ASCII));
+            String line;
+
+            while (running && (line = reader.readLine()) != null) {
+                handleLine(line.trim());
+            }
+        } finally {
+            keepalive.interrupt();
+        }
+    }
+
+    // runs until interrupted or the TCP socket closes
+    private void runKeepalive(Network network, Socket tcpSocket) {
+        try (DatagramSocket udp = new DatagramSocket()) {
+            network.bindSocket(udp);
+
+            DatagramPacket packet = new DatagramPacket(new byte[1], 1,
+                    new InetSocketAddress(SERVER_HOST, SERVER_PORT));
+
+            while (running && !tcpSocket.isClosed() && !Thread.currentThread().isInterrupted()) {
+                udp.send(packet);
+                Thread.sleep(KEEPALIVE_INTERVAL_MS);
+            }
+        } catch (IOException e) {
+            Log.d(TAG, "Keepalive stopped: " + e);
+        } catch (InterruptedException ignored) {
         }
     }
 
