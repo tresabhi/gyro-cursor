@@ -4,7 +4,6 @@ import static android.bluetooth.BluetoothHidDevice.SUBCLASS1_KEYBOARD;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
-import android.app.Activity;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothHidDevice;
@@ -14,7 +13,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Color;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
@@ -23,34 +21,24 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
 import android.util.Log;
-import android.view.InputDevice;
-import android.view.MotionEvent;
-import android.view.ViewConfiguration;
-import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 
+import androidx.activity.ComponentActivity;
 import androidx.annotation.RequiresPermission;
-import androidx.appcompat.widget.AppCompatButton;
 import androidx.core.content.ContextCompat;
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.ViewConfigurationCompat;
-import androidx.core.view.WindowInsetsCompat;
+
+import com.tresabhi.gyrocursor.ui.MainScreenKt;
+import com.tresabhi.gyrocursor.ui.MainUiState;
+import com.tresabhi.gyrocursor.ui.Status;
+import com.tresabhi.gyrocursor.ui.Tone;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executors;
 
-public class MainActivity extends Activity implements SensorEventListener {
+public class MainActivity extends ComponentActivity implements SensorEventListener {
 
     private static final String TAG = "GyroCursor";
 
@@ -166,7 +154,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             (byte) 0xC0                    // End Keyboard Collection
     };
 
-    private final Map<String, Button> deviceButtons = new HashMap<>();
+    private final MainUiState ui = new MainUiState();
+    // address -> device, for the entries listed in the UI
+    private final Map<String, BluetoothDevice> devices = new HashMap<>();
     private boolean bluetoothStarted = false;
     private boolean restartDiscoveryPending = false;
     private BluetoothDevice pendingBondDevice;
@@ -207,8 +197,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     // fractional wheel ticks
     private double scrollAngleDeg = 0;
     private double scrollTicks = 0;
-    private TextView modeTextView;
-    private TextView pedalStatusTextView;
 
     // the magnitude matters for this one
     private volatile Vector3 gyroscope_vec = new Vector3();
@@ -219,16 +207,13 @@ public class MainActivity extends Activity implements SensorEventListener {
     private volatile int cursorYAxis = -1;
     private volatile int scrollAxis = 1;
 
-    private TextView statusTextView;
-    private LinearLayout rootLayoutView;
-    private ScrollView scrollView;
     private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
         @Override
         public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean registered) {
             Log.d(TAG, "HID registration status changed. Registered: " + registered);
             hidRegistered = registered;
             runOnUiThread(() -> {
-                showHid(registered ? "registered" : "unregistered", registered ? STATUS_GREEN : STATUS_RED);
+                showHid(registered ? "registered" : "unregistered", registered ? Tone.GOOD : Tone.BAD);
 
                 if (registered && pendingConnectDevice != null) {
                     BluetoothDevice device = pendingConnectDevice;
@@ -243,19 +228,24 @@ public class MainActivity extends Activity implements SensorEventListener {
             Log.d(TAG, "Connection state changed: " + state);
             if (state == BluetoothProfile.STATE_CONNECTED) {
                 targetDevice = device;
-                runOnUiThread(() -> showHid("connected to " + device.getAddress(), STATUS_GREEN));
+                runOnUiThread(() -> {
+                    ui.setConnectedAddress(device.getAddress());
+                    showHid("connected to " + device.getAddress(), Tone.GOOD);
+                });
                 startSensors();
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
                 if (targetDevice != null && targetDevice.equals(device)) {
                     targetDevice = null;
                     stopSensors();
-                    runOnUiThread(() -> showHid("disconnected, standby", STATUS_RED));
+                    runOnUiThread(() -> {
+                        ui.setConnectedAddress(null);
+                        showHid("disconnected, standby", Tone.BAD);
+                    });
                 }
             }
         }
     };
 
-    private LinearLayout deviceContainerLayout;
     private final BroadcastReceiver discoveryReceiver = new BroadcastReceiver() {
         @SuppressLint("MissingPermission")
         @Override
@@ -271,7 +261,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             switch (action) {
                 case BluetoothAdapter.ACTION_DISCOVERY_STARTED:
                     Log.d(TAG, "Discovery started");
-                    showHid("scanning for devices...", STATUS_YELLOW);
+                    showHid("scanning for devices...", Tone.PENDING);
                     break;
 
                 case BluetoothAdapter.ACTION_DISCOVERY_FINISHED:
@@ -283,7 +273,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         restartDiscoveryPending = false;
                         startDeviceDiscovery();
                     } else if (targetDevice == null && pendingBondDevice == null) {
-                        showHid("scan finished, tap a device to connect", STATUS_YELLOW);
+                        showHid("scan finished, tap a device to connect", Tone.PENDING);
                     }
                     break;
 
@@ -293,14 +283,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                         // friendly name is known, so the name may be null here
                         // and arrive later through ACTION_NAME_CHANGED
                         Log.d(TAG, "Found: " + device.getAddress() + " name=" + device.getName());
-                        addOrUpdateDeviceButton(device);
+                        addOrUpdateDevice(device);
                     }
                     break;
 
                 case BluetoothDevice.ACTION_NAME_CHANGED:
                     if (device != null) {
                         Log.d(TAG, "Name resolved: " + device.getAddress() + " -> " + device.getName());
-                        addOrUpdateDeviceButton(device);
+                        addOrUpdateDevice(device);
                     }
                     break;
 
@@ -319,7 +309,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         // the watch dimming/sleeping backgrounds the app, which unregisters HID
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        createSimpleUI();
+        createUI();
 
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
 
@@ -421,7 +411,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         bluetoothAdapter = BluetoothAdapter.getDefaultAdapter();
 
         if (bluetoothAdapter == null) {
-            showHid("Bluetooth not supported", STATUS_RED);
+            showHid("Bluetooth not supported", Tone.BAD);
             return;
         }
 
@@ -439,7 +429,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (manager.checkAndRequestPermissions()) {
             startBluetooth();
         } else {
-            showHid("waiting for Bluetooth permissions...", STATUS_YELLOW);
+            showHid("waiting for Bluetooth permissions...", Tone.PENDING);
         }
     }
 
@@ -454,7 +444,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (BluetoothPermissionManager.allGranted(grantResults)) {
             startBluetooth();
         } else {
-            showHid("Bluetooth permissions denied", STATUS_RED);
+            showHid("Bluetooth permissions denied", Tone.BAD);
         }
     }
 
@@ -471,167 +461,37 @@ public class MainActivity extends Activity implements SensorEventListener {
         startDeviceDiscovery();
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    private void createSimpleUI() {
-        LinearLayout rootLayout = new LinearLayout(this);
-        rootLayout.setOrientation(LinearLayout.VERTICAL);
-        // a third of the screen above the page, so the first line clears the round bezel
-        int topPad = getResources().getDisplayMetrics().heightPixels / 3;
-        rootLayout.setPadding(32, topPad, 32, 32);
-        rootLayout.setBackgroundColor(Color.parseColor("#121113"));
-        // edge-to-edge: the window doesn't resize for the keyboard, so pad by the insets ourselves
-        ViewCompat.setOnApplyWindowInsetsListener(rootLayout, (v, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
-            v.setPadding(32 + bars.left, topPad + bars.top, 32 + bars.right, 32 + bars.bottom);
-            return WindowInsetsCompat.CONSUMED;
-        });
+    private void createUI() {
+        MainScreenKt.showMainScreen(this, ui, address -> {
+            BluetoothDevice device = devices.get(address);
 
-        statusTextView = new TextView(this);
-        showHid("initializing...", STATUS_YELLOW);
-        statusTextView.setTextSize(16);
-        statusTextView.setPadding(0, 0, 0, 16);
-        statusTextView.setTextColor(LABEL_GRAY);
-        rootLayout.addView(statusTextView);
-
-        modeTextView = new TextView(this);
-        showMode(mode);
-        modeTextView.setTextSize(16);
-        modeTextView.setTextColor(LABEL_GRAY);
-        rootLayout.addView(modeTextView);
-
-        pedalStatusTextView = new TextView(this);
-        pedalStatusTextView.setTextSize(16);
-        pedalStatusTextView.setPadding(0, 16, 0, 0);
-        pedalStatusTextView.setTextColor(LABEL_GRAY);
-        rootLayout.addView(pedalStatusTextView);
-        showPedalStatus(PedalSocketClient.Status.WAITING_FOR_WIFI);
-
-        Button scanButton = new Button(this);
-        scanButton.setText("Scan for Devices");
-        scanButton.setOnClickListener(v -> startDeviceDiscovery());
-        scanButton.setVisibility(android.view.View.GONE); // hidden for now
-        rootLayout.addView(scanButton);
-
-        deviceContainerLayout = new LinearLayout(this);
-        deviceContainerLayout.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams deviceParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        deviceParams.setMargins(0, 24, 0, 24);
-        deviceContainerLayout.setLayoutParams(deviceParams);
-        rootLayout.addView(deviceContainerLayout);
-
-        LinearLayout clickContainer = new LinearLayout(this);
-        clickContainer.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams containerParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clickContainer.setLayoutParams(containerParams);
-
-        LinearLayout.LayoutParams leftButtonParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        leftButtonParams.setMargins(0, 0, 8, 0);
-
-        Button leftClickButton = new AppCompatButton(this) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-                int width = getMeasuredWidth();
-                setMeasuredDimension(width, width);
+            if (device != null) {
+                proceedWithDevice(device);
             }
-        };
-        leftClickButton.setText("Left Click");
-        leftClickButton.setLayoutParams(leftButtonParams);
-        leftClickButton.setOnTouchListener((v, event) -> {
-            handleButtonTouch(event, true);
-            return true;
         });
-
-        LinearLayout.LayoutParams rightButtonParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);
-        rightButtonParams.setMargins(8, 0, 0, 0);
-
-        Button rightClickButton = new AppCompatButton(this) {
-            @Override
-            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-                int width = getMeasuredWidth();
-                setMeasuredDimension(width, width);
-            }
-        };
-        rightClickButton.setText("Right Click");
-        rightClickButton.setLayoutParams(rightButtonParams);
-        rightClickButton.setOnTouchListener((v, event) -> {
-            handleButtonTouch(event, false);
-            return true;
-        });
-
-        clickContainer.addView(leftClickButton);
-        clickContainer.addView(rightClickButton);
-        clickContainer.setVisibility(android.view.View.GONE); // hidden for now
-        rootLayout.addView(clickContainer);
-
-        // the whole page scrolls, status text and device list together
-        scrollView = new ScrollView(this);
-        scrollView.setFillViewport(true);
-        scrollView.setBackgroundColor(Color.parseColor("#121113"));
-        scrollView.addView(rootLayout, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        rootLayoutView = rootLayout;
-        setContentView(scrollView);
     }
 
-    // the watch's rotating crown sends rotary events to the focused view, which
-    // is rarely the scroll view, so route them to the page here
-    @Override
-    public boolean dispatchGenericMotionEvent(MotionEvent event) {
-        if (scrollView != null
-                && event.getAction() == MotionEvent.ACTION_SCROLL
-                && event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
-            float delta = -event.getAxisValue(MotionEvent.AXIS_SCROLL)
-                    * ViewConfigurationCompat.getScaledVerticalScrollFactor(
-                            ViewConfiguration.get(this), this);
-            scrollView.smoothScrollBy(0, Math.round(delta));
-            return true;
-        }
-
-        return super.dispatchGenericMotionEvent(event);
-    }
-
-    private static final int LABEL_GRAY = Color.parseColor("#B5B2BC");
-    private static final int STATUS_GREEN = Color.parseColor("#66BB6A");
-    private static final int STATUS_YELLOW = Color.parseColor("#FFEE58");
-    private static final int STATUS_RED = Color.parseColor("#EF5350");
-
-    // "Label: value", the label in the view's gray and the value in color
-    private static void showStatus(TextView view, String label, String value, int color) {
-        SpannableString text = new SpannableString(label + ": " + value);
-        text.setSpan(new ForegroundColorSpan(color), label.length() + 2, text.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        view.setText(text);
-    }
-
-    private void showHid(String value, int color) {
-        showStatus(statusTextView, "HID", value, color);
+    private void showHid(String value, Tone tone) {
+        ui.setHid(new Status(value, tone));
     }
 
     private void showMode(Mode m) {
-        int color = m == Mode.OFF ? STATUS_RED : m == Mode.CURSOR ? STATUS_GREEN : STATUS_YELLOW;
-        showStatus(modeTextView, "Mode", m.name().toLowerCase(), color);
+        Tone tone = m == Mode.OFF ? Tone.BAD : m == Mode.CURSOR ? Tone.GOOD : Tone.PENDING;
+        ui.setMode(new Status(m.name().toLowerCase(), tone));
     }
 
     private void showPedalStatus(PedalSocketClient.Status status) {
         switch (status) {
             case WAITING_FOR_WIFI:
-                showStatus(pedalStatusTextView, "Pedals", "not connected to Wi-Fi", STATUS_RED);
+                ui.setPedals(new Status("not connected to Wi-Fi", Tone.BAD));
                 break;
 
             case CONNECTING:
-                showStatus(pedalStatusTextView, "Pedals", "on Wi-Fi, connecting to server...", STATUS_YELLOW);
+                ui.setPedals(new Status("on Wi-Fi, connecting to server...", Tone.PENDING));
                 break;
 
             case CONNECTED:
-                showStatus(pedalStatusTextView, "Pedals", "connected", STATUS_GREEN);
+                ui.setPedals(new Status("connected", Tone.GOOD));
                 break;
         }
     }
@@ -648,34 +508,15 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     // unnamed devices stay hidden until ACTION_NAME_CHANGED gives them a name
-    private void addOrUpdateDeviceButton(BluetoothDevice device) {
+    private void addOrUpdateDevice(BluetoothDevice device) {
         String name = getDeviceName(device);
 
         if (name == null) {
             return;
         }
 
-        String displayName = name + "\n[" + device.getAddress() + "]";
-        Button existing = deviceButtons.get(device.getAddress());
-
-        if (existing != null) {
-            existing.setText(displayName);
-            return;
-        }
-
-        Button deviceButton = new Button(this);
-        deviceButton.setText(displayName);
-        deviceButton.setTransformationMethod(null);
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, 16);
-        deviceButton.setLayoutParams(params);
-
-        deviceButton.setOnClickListener(v -> proceedWithDevice(device));
-
-        deviceButtons.put(device.getAddress(), deviceButton);
-        deviceContainerLayout.addView(deviceButton);
+        devices.put(device.getAddress(), device);
+        ui.putDevice(device.getAddress(), name);
     }
 
     @SuppressLint("MissingPermission")
@@ -689,12 +530,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         // connect once the bond completes
         if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
             pendingBondDevice = device;
-            showHid("pairing with " + device.getAddress() + "...", STATUS_YELLOW);
+            showHid("pairing with " + device.getAddress() + "...", Tone.PENDING);
 
             if (device.getBondState() == BluetoothDevice.BOND_NONE && !device.createBond()) {
                 Log.w(TAG, "createBond() returned false for " + device.getAddress());
                 pendingBondDevice = null;
-                showHid("could not start pairing", STATUS_RED);
+                showHid("could not start pairing", Tone.BAD);
             }
             return;
         }
@@ -719,16 +560,16 @@ public class MainActivity extends Activity implements SensorEventListener {
             connectHid(device);
         } else if (bondState == BluetoothDevice.BOND_NONE) {
             pendingBondDevice = null;
-            showHid("pairing failed or was rejected", STATUS_RED);
+            showHid("pairing failed or was rejected", Tone.BAD);
         }
     }
 
     @SuppressLint("MissingPermission")
     private void connectHid(BluetoothDevice device) {
-        showHid("connecting to " + device.getAddress() + "...", STATUS_YELLOW);
+        showHid("connecting to " + device.getAddress() + "...", Tone.PENDING);
 
         if (hidDeviceProfile == null) {
-            showHid("profile not ready yet", STATUS_RED);
+            showHid("profile not ready yet", Tone.BAD);
             return;
         }
 
@@ -736,14 +577,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         // the pairing dialog); re-register and connect once that lands
         if (!hidRegistered) {
             pendingConnectDevice = device;
-            showHid("re-registering, then connecting...", STATUS_YELLOW);
+            showHid("re-registering, then connecting...", Tone.PENDING);
             registerHidApp();
             return;
         }
 
         if (!hidDeviceProfile.connect(device)) {
             Log.w(TAG, "connect() returned false for " + device.getAddress());
-            showHid("could not connect to " + device.getAddress(), STATUS_RED);
+            showHid("could not connect to " + device.getAddress(), Tone.BAD);
         }
     }
 
@@ -764,7 +605,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     hidDeviceProfile = null;
                     hidRegistered = false;
                     stopSensors();
-                    runOnUiThread(() -> showHid("disconnected", STATUS_RED));
+                    runOnUiThread(() -> showHid("disconnected", Tone.BAD));
                 }
             }
         }, BluetoothProfile.HID_DEVICE);
@@ -805,7 +646,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         Log.d(TAG, "startDiscovery() returned " + started);
 
         if (!started) {
-            showHid("could not start scan, is Bluetooth on?", STATUS_RED);
+            showHid("could not start scan, is Bluetooth on?", Tone.BAD);
         }
     }
 
@@ -989,31 +830,6 @@ public class MainActivity extends Activity implements SensorEventListener {
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
     }
 
-    @SuppressLint("MissingPermission")
-    private void handleButtonTouch(MotionEvent event, boolean isSideLeft) {
-        int action = event.getActionMasked();
-
-        if (action == MotionEvent.ACTION_DOWN) {
-            lastPressNs = System.nanoTime();
-
-            if (isSideLeft) {
-                isLeftDown = true;
-            } else {
-                isRightDown = true;
-            }
-
-            hidHandler.post(() -> sendHidReport((byte) 0, (byte) 0));
-        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            if (isSideLeft) {
-                isLeftDown = false;
-            } else {
-                isRightDown = false;
-            }
-
-            hidHandler.post(() -> sendHidReport((byte) 0, (byte) 0));
-        }
-    }
-
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private void sendHidReport(byte du, byte dv) {
         sendHidReport(du, dv, (byte) 0);
@@ -1083,7 +899,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         Set<BluetoothDevice> pairedDevices = bluetoothAdapter.getBondedDevices();
 
         for (BluetoothDevice device : pairedDevices) {
-            addOrUpdateDeviceButton(device);
+            addOrUpdateDevice(device);
         }
     }
 }
