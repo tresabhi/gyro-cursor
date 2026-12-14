@@ -25,7 +25,7 @@ public class PedalSocketClient {
 
     // ESP32 soft-AP default gateway address
     private static final String SERVER_HOST = "192.168.4.1";
-    // must match SERVER_PORT in packages/server/config.py
+    // must match PORT in packages/server/src/socket_server.py
     private static final int SERVER_PORT = 5000;
 
     private static final int CONNECT_TIMEOUT_MS = 3000;

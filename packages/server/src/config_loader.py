@@ -3,7 +3,6 @@ KEYS = [
     "SERVER_PASSWORD",
     "SERVER_IP_TIMEOUT",
     "SERVER_IP_POLL_INTERVAL",
-    "SERVER_PORT",
     "LEFT_CLICK_PEDAL",
     "RIGHT_CLICK_PEDAL",
     "SCROLL_PEDAL",
@@ -15,7 +14,7 @@ KEYS = [
 ]
 
 # Only read while starting up, so changing them needs a restart.
-RESTART_KEYS = {"SERVER_SSID", "SERVER_PASSWORD", "SERVER_PORT"}
+RESTART_KEYS = {"SERVER_SSID", "SERVER_PASSWORD"}
 
 CONFIG_PATH = "/config.py"
 

@@ -3,7 +3,8 @@ import errno
 import socketpool
 import wifi
 
-import src.config_loader
+# The app always connects to this port.
+PORT = 5000
 
 # Messages are newline-terminated ASCII lines, e.g. b"pedal 1 1\n".
 
@@ -19,11 +20,11 @@ def init():
 
     _server = _pool.socket(_pool.AF_INET, _pool.SOCK_STREAM)
     _server.setsockopt(_pool.SOL_SOCKET, _pool.SO_REUSEADDR, 1)
-    _server.bind(("0.0.0.0", src.config_loader.SERVER_PORT))
+    _server.bind(("0.0.0.0", PORT))
     _server.listen(1)
     _server.setblocking(False)
 
-    print(f"Socket server listening on port {src.config_loader.SERVER_PORT}")
+    print(f"Socket server listening on port {PORT}")
 
 
 def _drop_client():
