@@ -166,6 +166,9 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
     private volatile boolean hidRegistered = false;
     // device waiting on HID registration before it can connect
     private BluetoothDevice pendingConnectDevice;
+    // disconnected by the user; hosts reconnect to bonded HID devices on their
+    // own, so refuse it until the user taps it again
+    private volatile BluetoothDevice declinedDevice;
 
     private PedalSocketClient pedalSocketClient;
 
@@ -227,6 +230,12 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
         public void onConnectionStateChanged(BluetoothDevice device, int state) {
             Log.d(TAG, "Connection state changed: " + state);
             if (state == BluetoothProfile.STATE_CONNECTED) {
+                if (device.equals(declinedDevice)) {
+                    Log.d(TAG, "Refusing host-initiated reconnect from " + device.getAddress());
+                    hidDeviceProfile.disconnect(device);
+                    return;
+                }
+
                 targetDevice = device;
                 runOnUiThread(() -> {
                     ui.setConnectedAddress(device.getAddress());
@@ -465,10 +474,31 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
         MainScreenKt.showMainScreen(this, ui, address -> {
             BluetoothDevice device = devices.get(address);
 
-            if (device != null) {
+            if (device == null) {
+                return;
+            }
+
+            if (device.equals(targetDevice)) {
+                disconnectHid(device);
+            } else {
                 proceedWithDevice(device);
             }
         });
+    }
+
+    @SuppressLint("MissingPermission")
+    private void disconnectHid(BluetoothDevice device) {
+        if (hidDeviceProfile == null) {
+            return;
+        }
+
+        declinedDevice = device;
+        showHid("disconnecting from " + device.getAddress() + "...", Tone.PENDING);
+
+        if (!hidDeviceProfile.disconnect(device)) {
+            Log.w(TAG, "disconnect() returned false for " + device.getAddress());
+            showHid("could not disconnect from " + device.getAddress(), Tone.BAD);
+        }
     }
 
     private void showHid(String value, Tone tone) {
@@ -566,6 +596,7 @@ public class MainActivity extends ComponentActivity implements SensorEventListen
 
     @SuppressLint("MissingPermission")
     private void connectHid(BluetoothDevice device) {
+        declinedDevice = null;
         showHid("connecting to " + device.getAddress() + "...", Tone.PENDING);
 
         if (hidDeviceProfile == null) {
