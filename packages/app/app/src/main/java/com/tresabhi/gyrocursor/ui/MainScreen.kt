@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +35,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumn
 import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
 import androidx.wear.compose.foundation.lazy.items
@@ -189,6 +192,9 @@ internal fun TransformingLazyColumnItemScope.SubmenuButton(
     }
 }
 
+// the title, the three status cards, settings and the devices header come first
+private const val FirstDeviceIndex = 6
+
 private fun String.sentenceCase(): String = replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -200,6 +206,30 @@ fun MainScreen(
 ) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
+    // the device pinned to the top of the list, which trails connectedAddress on
+    // connect so the list can scroll up before the device moves
+    var pinnedAddress by remember { mutableStateOf(state.connectedAddress) }
+    // the pinned device leads the list, the rest keep the order they were found in
+    val devices = state.devices.sortedByDescending { it.address == pinnedAddress }
+
+    LaunchedEffect(state.connectedAddress) {
+        val address = state.connectedAddress
+
+        if (address == null) {
+            pinnedAddress = null
+        } else if (address != pinnedAddress) {
+            // the list holds its place on the centered item, so center the device
+            // where it is now; once pinned, it stays put while the rest of the
+            // list slides around it, the same as when it drops back on disconnect
+            val index = devices.indexOfFirst { it.address == address }
+
+            if (index >= 0) {
+                listState.animateScrollToItem(FirstDeviceIndex + index)
+            }
+
+            pinnedAddress = address
+        }
+    }
 
     AppScaffold {
         ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -256,7 +286,7 @@ fun MainScreen(
                     }
                 }
 
-                if (state.devices.isEmpty()) {
+                if (devices.isEmpty()) {
                     item {
                         Text(
                             "Looking for devices...",
@@ -268,7 +298,7 @@ fun MainScreen(
                     }
                 }
 
-                items(state.devices, key = { it.address }) { device ->
+                items(devices, key = { it.address }) { device ->
                     DeviceButton(
                         device = device,
                         connected = device.address == state.connectedAddress,
@@ -323,7 +353,13 @@ private fun TransformingLazyColumnItemScope.DeviceButton(
     spec: TransformationSpec,
     onClick: () -> Unit,
 ) {
-    val modifier = Modifier.fillMaxWidth().transformedHeight(this, spec)
+    // items draw in list order, so the connected device, moved to the top, would
+    // otherwise slide up underneath the ones it passes
+    val modifier = Modifier
+        .fillMaxWidth()
+        .transformedHeight(this, spec)
+        .animateItem()
+        .zIndex(if (connected) 1f else 0f)
     val transformation = SurfaceTransformation(spec)
     val label: @Composable RowScope.() -> Unit = {
         Text(device.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
