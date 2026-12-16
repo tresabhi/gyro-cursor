@@ -44,6 +44,7 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.Card
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
@@ -75,6 +76,8 @@ class MainUiState {
     var mode by mutableStateOf(Status("cursor", Tone.GOOD))
     var pedals by mutableStateOf(Status("not connected to Wi-Fi", Tone.BAD))
     var connectedAddress by mutableStateOf<String?>(null)
+    // the device being paired with or connected to, until that lands or fails
+    var connectingAddress by mutableStateOf<String?>(null)
     val devices = mutableStateListOf<DeviceEntry>()
 
     fun putDevice(address: String, name: String, deviceClass: Int) {
@@ -208,6 +211,7 @@ fun MainScreen(
                     DeviceButton(
                         device = device,
                         connected = device.address == state.connectedAddress,
+                        connecting = device.address == state.connectingAddress,
                         spec = spec,
                         onClick = { onDeviceClick(device.address) },
                     )
@@ -258,6 +262,7 @@ private fun TransformingLazyColumnItemScope.StatusCard(
 private fun TransformingLazyColumnItemScope.DeviceButton(
     device: DeviceEntry,
     connected: Boolean,
+    connecting: Boolean,
     spec: TransformationSpec,
     onClick: () -> Unit,
 ) {
@@ -269,12 +274,20 @@ private fun TransformingLazyColumnItemScope.DeviceButton(
     val secondaryLabel: @Composable RowScope.() -> Unit = {
         Text(if (connected) "Connected" else device.address, maxLines = 1)
     }
+    // the spinner takes the icon's exact size so nothing else in the button moves
     val icon: @Composable BoxScope.() -> Unit = {
-        Icon(
-            painterResource(deviceIcon(device.deviceClass)),
-            contentDescription = null,
-            modifier = Modifier.size(ButtonDefaults.IconSize),
-        )
+        if (connecting) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(ButtonDefaults.IconSize),
+                strokeWidth = 2.dp,
+            )
+        } else {
+            Icon(
+                painterResource(deviceIcon(device.deviceClass)),
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.IconSize),
+            )
+        }
     }
 
     // the connected device gets the filled, primary-colored treatment
