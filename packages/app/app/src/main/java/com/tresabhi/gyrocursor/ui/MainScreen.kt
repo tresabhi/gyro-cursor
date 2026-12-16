@@ -55,8 +55,6 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
-import com.tresabhi.gyrocursor.AxisSettings
-import com.tresabhi.gyrocursor.Motion
 import com.tresabhi.gyrocursor.R
 import com.tresabhi.gyrocursor.SettingsActivity
 import com.tresabhi.gyrocursor.ui.theme.GyroCursorTheme
@@ -134,6 +132,46 @@ internal fun listPadding(contentPadding: PaddingValues): PaddingValues {
 
 internal val StatusDotSize = 10.dp
 
+// a tonal button with a chevron on the right, for one that opens another screen
+@Composable
+internal fun TransformingLazyColumnItemScope.SubmenuButton(
+    onClick: () -> Unit,
+    spec: TransformationSpec,
+    label: String,
+    secondaryLabel: String? = null,
+    icon: (@Composable () -> Unit)? = null,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+        transformation = SurfaceTransformation(spec),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            icon?.invoke()
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (secondaryLabel != null) {
+                    Text(
+                        secondaryLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                painterResource(R.drawable.chevron_right_icon),
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.IconSize),
+            )
+        }
+    }
+}
+
 private fun String.sentenceCase(): String = replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -158,8 +196,7 @@ fun MainScreen(
                     }
                 }
 
-                item { StatusCard("Mode", state.mode, spec, onModeClick) }
-                item { StatusCard("Bluetooth HID", state.hid, spec, onSearchClick) }
+                item { StatusCard("Bluetooth", state.hid, spec, onSearchClick) }
                 item {
                     val context = LocalContext.current
 
@@ -172,17 +209,16 @@ fun MainScreen(
                     }
                 }
 
+                item { StatusCard("Mode", state.mode, spec, onModeClick) }
+
                 item {
                     val context = LocalContext.current
-                    val axes = Motion.entries.joinToString(" ") { AxisSettings.name(AxisSettings.get(it)) }
 
-                    FilledTonalButton(
+                    SubmenuButton(
                         onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) },
-                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
-                        transformation = SurfaceTransformation(spec),
+                        spec = spec,
+                        label = "Axes",
                         icon = { AxesBadge(Modifier.size(StatusDotSize)) },
-                        label = { Text("Axes") },
-                        secondaryLabel = { Text("Configured as $axes", maxLines = 1) },
                     )
                 }
 

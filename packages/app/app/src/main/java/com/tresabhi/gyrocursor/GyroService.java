@@ -94,7 +94,6 @@ public class GyroService extends Service implements SensorEventListener {
     // scroll: tilt (degrees, relative to the angle when scroll mode started)
     // inside which nothing scrolls, and how fast it scrolls past that
     private static final double SCROLL_DEADZONE_DEG = 5;
-    private static final double SCROLL_TICKS_PER_SEC_PER_DEG = 0.4;
 
     private enum Mode { OFF, CURSOR, SCROLL }
 
@@ -227,7 +226,6 @@ public class GyroService extends Service implements SensorEventListener {
     // against a running deadline instead of a fixed delay
     private static final double MOUSE_INTERVAL_MS = 1000.0 / 165.0;
     private double nextMouseUpdateMs = 0;
-    private static float sensitivity = 900f;
 
     private boolean mouseLoopRunning = false;
 
@@ -279,7 +277,7 @@ public class GyroService extends Service implements SensorEventListener {
                     stopScanning();
                     setConnecting(null);
                     ui.setConnectedAddress(device.getAddress());
-                    showHid("connected to " + device.getAddress(), Tone.GOOD);
+                    showHid("connected to " + displayName(device), Tone.GOOD);
                 });
                 startSensors();
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
@@ -296,7 +294,7 @@ public class GyroService extends Service implements SensorEventListener {
                     runOnUiThread(() -> {
                         if (device.equals(connectingDevice) && connectRetriesLeft > 0) {
                             connectRetriesLeft--;
-                            showHid("waiting for " + device.getAddress() + "...", Tone.PENDING);
+                            showHid("waiting for " + displayName(device) + "...", Tone.PENDING);
                             connectSoon(device, CONNECT_RETRY_DELAY_MS);
                             return;
                         }
@@ -566,11 +564,11 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         declinedDevice = device;
-        showHid("disconnecting from " + device.getAddress() + "...", Tone.PENDING);
+        showHid("disconnecting from " + displayName(device) + "...", Tone.PENDING);
 
         if (!hidDeviceProfile.disconnect(device)) {
             Log.w(TAG, "disconnect() returned false for " + device.getAddress());
-            showHid("could not disconnect from " + device.getAddress(), Tone.BAD);
+            showHid("could not disconnect from " + displayName(device), Tone.BAD);
         }
     }
 
@@ -610,6 +608,13 @@ public class GyroService extends Service implements SensorEventListener {
         return name.trim();
     }
 
+    // the name for status text, or the address when it has none yet
+    private static String displayName(BluetoothDevice device) {
+        String name = getDeviceName(device);
+
+        return name == null ? device.getAddress() : name;
+    }
+
     // the name often only arrives later through ACTION_NAME_CHANGED
     private void addOrUpdateDevice(BluetoothDevice device) {
         String name = getDeviceName(device);
@@ -635,7 +640,7 @@ public class GyroService extends Service implements SensorEventListener {
         // connect once the bond completes
         if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
             pendingBondDevice = device;
-            showHid("pairing with " + device.getAddress() + "...", Tone.PENDING);
+            showHid("pairing with " + displayName(device) + "...", Tone.PENDING);
 
             if (device.getBondState() == BluetoothDevice.BOND_NONE && !device.createBond()) {
                 Log.w(TAG, "createBond() returned false for " + device.getAddress());
@@ -664,7 +669,7 @@ public class GyroService extends Service implements SensorEventListener {
         if (bondState == BluetoothDevice.BOND_BONDED) {
             pendingBondDevice = null;
             connectRetriesLeft = CONNECT_RETRIES_AFTER_BOND;
-            showHid("paired, connecting to " + device.getAddress() + "...", Tone.PENDING);
+            showHid("paired, connecting to " + displayName(device) + "...", Tone.PENDING);
             connectSoon(device, CONNECT_AFTER_BOND_DELAY_MS);
         } else if (bondState == BluetoothDevice.BOND_NONE) {
             pendingBondDevice = null;
@@ -693,7 +698,7 @@ public class GyroService extends Service implements SensorEventListener {
     @SuppressLint("MissingPermission")
     private void connectHid(BluetoothDevice device) {
         declinedDevice = null;
-        showHid("connecting to " + device.getAddress() + "...", Tone.PENDING);
+        showHid("connecting to " + displayName(device) + "...", Tone.PENDING);
 
         if (hidDeviceProfile == null) {
             setConnecting(null);
@@ -714,7 +719,7 @@ public class GyroService extends Service implements SensorEventListener {
         if (!hidDeviceProfile.connect(device)) {
             Log.w(TAG, "connect() returned false for " + device.getAddress());
             setConnecting(null);
-            showHid("could not connect to " + device.getAddress(), Tone.BAD);
+            showHid("could not connect to " + displayName(device), Tone.BAD);
             resumeScanning();
         }
     }
@@ -938,9 +943,12 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         Vector3 gyro = gyroscope_vec;
-        Vector3 displacement = new Vector3(axisRate(gyro, AxisSettings.get(Motion.CURSOR_X)), axisRate(gyro, AxisSettings.get(Motion.CURSOR_Y)), 0)
-                .multiply(sensitivity)
-                .multiply(deltaTime);
+        // degrees turned this frame times notches per degree
+        Vector3 displacement = new Vector3(
+                Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_X))) * AxisSettings.speed(Motion.CURSOR_X),
+                Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_Y))) * AxisSettings.speed(Motion.CURSOR_Y),
+                0
+        ).multiply(deltaTime);
         smooth.add(displacement);
 
         Vector3 quantized = smooth.clone().__cursorQuantize();
@@ -967,7 +975,7 @@ public class GyroService extends Service implements SensorEventListener {
 
         // positive wheel ticks scroll up
         scrollTicks += Math.signum(scrollAngleDeg) * excessDeg
-                * SCROLL_TICKS_PER_SEC_PER_DEG * deltaTime;
+                * AxisSettings.speed(Motion.SCROLL) * deltaTime;
 
         int ticks = (int) scrollTicks;
         scrollTicks -= ticks;

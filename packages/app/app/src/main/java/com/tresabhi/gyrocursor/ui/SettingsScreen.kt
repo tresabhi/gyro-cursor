@@ -1,8 +1,30 @@
 package com.tresabhi.gyrocursor.ui
 
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.wear.compose.foundation.lazy.TransformingLazyColumnItemScope
+import androidx.wear.compose.material3.Dialog
+import androidx.wear.compose.material3.LevelIndicatorDefaults
+import androidx.wear.compose.material3.SliderDefaults
+import androidx.wear.compose.material3.Stepper
+import androidx.wear.compose.material3.StepperDefaults
+import androidx.wear.compose.material3.StepperLevelIndicator
+import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.remember
 import androidx.compose.ui.draw.clip
@@ -98,7 +120,7 @@ fun SettingsScreen() {
                             modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                             transformation = SurfaceTransformation(spec),
                             colors = axisSwitchColors(color),
-                            label = { Text("Direction") },
+                            label = { Text("Reverse") },
                             secondaryLabel = {
                                 // the default 2 line limit cuts this off
                                 Text(
@@ -108,6 +130,8 @@ fun SettingsScreen() {
                             },
                         )
                     }
+
+                    item { SpeedButton(motion, spec) }
                 }
             }
         }
@@ -142,6 +166,92 @@ private fun AxisPicker(motion: Motion) {
             }
         }
     }
+}
+
+// Material's advice on Wear: an inline Slider only for a handful of steps,
+// a full-screen Stepper for anything finer. So a button in the axis's color
+// shows the speed and opens a Stepper in the same color, which the crown also
+// turns.
+@Composable
+private fun TransformingLazyColumnItemScope.SpeedButton(motion: Motion, spec: TransformationSpec) {
+    val color = AXIS_COLORS[abs(AxisSettings.get(motion)) - 1]
+    var open by remember { mutableStateOf(false) }
+
+    SubmenuButton(
+        onClick = { open = true },
+        spec = spec,
+        label = "Speed",
+        secondaryLabel = "${speedText(motion)} ${motion.speedUnit}",
+    )
+
+    Dialog(visible = open, onDismissRequest = { open = false }) {
+        SpeedStepper(motion, color)
+    }
+}
+
+private const val CROWN_PX_PER_STEP = 24f
+
+@Composable
+private fun SpeedStepper(motion: Motion, color: Color) {
+    val range = 0f..motion.speedMax
+    val step = motion.speedMax / (motion.speedSteps + 1)
+    val focusRequester = remember { FocusRequester() }
+    var crown by remember { mutableFloatStateOf(0f) }
+
+    fun nudge(steps: Int) {
+        val next = (AxisSettings.speed(motion) + steps * step).coerceIn(range)
+        // snap so repeated float steps don't drift off the grid
+        AxisSettings.setSpeed(motion, (Math.round(next / step) * step).coerceIn(range))
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onRotaryScrollEvent {
+                crown += it.verticalScrollPixels
+                val steps = (crown / CROWN_PX_PER_STEP).toInt()
+
+                if (steps != 0) {
+                    crown -= steps * CROWN_PX_PER_STEP
+                    nudge(steps)
+                }
+
+                true
+            }
+            .focusRequester(focusRequester)
+            .focusable(),
+    ) {
+        Stepper(
+            value = AxisSettings.speed(motion),
+            onValueChange = { AxisSettings.setSpeed(motion, it.coerceIn(range)) },
+            steps = motion.speedSteps,
+            valueRange = range,
+            decreaseIcon = { SliderDefaults.DecreaseIcon() },
+            increaseIcon = { SliderDefaults.IncreaseIcon() },
+            colors = StepperDefaults.colors(buttonContainerColor = color, buttonIconColor = Color.Black),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("${motion.label} speed", style = MaterialTheme.typography.labelMedium)
+                Text(speedText(motion), style = MaterialTheme.typography.displaySmall, color = color)
+                Text(motion.speedUnit, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        StepperLevelIndicator(
+            value = { AxisSettings.speed(motion) },
+            valueRange = range,
+            modifier = Modifier.align(Alignment.CenterStart),
+            colors = LevelIndicatorDefaults.colors(indicatorColor = color),
+        )
+    }
+
+    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+}
+
+// whole numbers when the steps are whole, one decimal otherwise
+private fun speedText(motion: Motion): String {
+    val wholeSteps = motion.speedMax / (motion.speedSteps + 1) >= 1f
+
+    return (if (wholeSteps) "%.0f" else "%.1f").format(AxisSettings.speed(motion))
 }
 
 // the whole card takes the axis's color; the switch alone shows on/off
@@ -194,11 +304,14 @@ fun AxesBadge(modifier: Modifier = Modifier) {
     }
 }
 
+private val LABEL_GAP = 5.dp
+
 // The watch's sensor axes, seen face on: x to the right, y towards 12 o'clock
 // and z straight out of the screen, drawn in oblique projection.
 @Composable
 private fun AxesDiagram() {
     val measurer = rememberTextMeasurer()
+    val inkPaint = remember { Paint().apply { typeface = Typeface.DEFAULT_BOLD } }
     val outline = MaterialTheme.colorScheme.outline
     val surface = MaterialTheme.colorScheme.surfaceContainer
 
@@ -249,9 +362,17 @@ private fun AxesDiagram() {
                 AXIS_NAMES[index].lowercase(),
                 TextStyle(color = AXIS_COLORS[index], fontSize = 13.sp, fontWeight = FontWeight.Bold),
             )
-            val away = (tips[index] - center).let { it / it.getDistance() } * 9.dp.toPx()
-            val at = tips[index] + away
-            drawText(label, topLeft = at - Offset(label.size.width / 2f, label.size.height / 2f))
+            // space the letter's ink, not its line box, from the tip: the box
+            // has room for ascenders and descenders, so "y"'s tail would sit
+            // closer to its arrow than "x" does to its own
+            val ink = Rect()
+            inkPaint.textSize = 13.sp.toPx()
+            inkPaint.getTextBounds(label.layoutInput.text.text, 0, 1, ink)
+            val inkCenter = Offset(ink.exactCenterX(), label.firstBaseline + ink.exactCenterY())
+            val direction = (tips[index] - center).let { it / it.getDistance() }
+            val reach = abs(direction.x) * ink.width() / 2 + abs(direction.y) * ink.height() / 2
+            val at = tips[index] + direction * (LABEL_GAP.toPx() + reach)
+            drawText(label, topLeft = at - inkCenter)
         }
 
         drawCircle(outline, 2.5.dp.toPx(), center)
