@@ -1,4 +1,5 @@
 import errno
+import time
 
 import socketpool
 import wifi
@@ -6,11 +7,19 @@ import wifi
 # The app always connects to this port.
 PORT = 5000
 
+# Seconds the client socket waits on a send.
+CLIENT_TIMEOUT = 0.5
+
+# Seconds between checks for a client that hung up.
+HANGUP_POLL_INTERVAL = 0.25
+
 # Messages are newline-terminated ASCII lines, e.g. b"pedal 1 1\n".
 
 _pool = None
 _server = None
 _client = None
+_next_hangup_poll = 0
+_peek = bytearray(1)
 
 
 def init():
@@ -57,7 +66,7 @@ def poll():
         # noticing, so the newest connection wins.
         _drop_client()
 
-        new_client.settimeout(0.5)
+        new_client.settimeout(CLIENT_TIMEOUT)
 
         # Small messages; don't let Nagle hold them back.
         if hasattr(_pool, "TCP_NODELAY"):
@@ -71,7 +80,47 @@ def poll():
 
         print(f"Socket client connected: {address}")
 
+    if not connected:
+        _poll_hangup()
+
     return connected
+
+
+def _poll_hangup():
+    """The app never writes, so a read that returns nothing means it closed
+    the connection."""
+
+    global _next_hangup_poll
+
+    now = time.monotonic()
+
+    if _client is None or now < _next_hangup_poll:
+        return
+
+    _next_hangup_poll = now + HANGUP_POLL_INTERVAL
+
+    try:
+        _client.setblocking(False)
+        count = _client.recv_into(_peek)
+    except OSError as error:
+        if error.errno in (errno.EAGAIN, errno.ETIMEDOUT):
+            _client.settimeout(CLIENT_TIMEOUT)
+            return
+
+        print(f"Socket client dropped: {error!r}")
+        _drop_client()
+        return
+
+    if count == 0:
+        print("Socket client hung up")
+        _drop_client()
+        return
+
+    _client.settimeout(CLIENT_TIMEOUT)
+
+
+def connected():
+    return _client is not None
 
 
 def send(line):

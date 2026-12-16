@@ -10,12 +10,20 @@ IRQ_PIN = board.D9
 
 ENDPOINT_IN = 0x81
 
+# Milliseconds a read waits for the pedal. Short, so the main loop keeps
+# animating the status light while the pedal is idle.
+READ_TIMEOUT = 20
+
+# Seconds between looks for a pedal while none is plugged in.
+CONNECT_POLL_INTERVAL = 0.5
+
 _host = None
 _device = None
 # Must equal the endpoint's max packet size (8 for the pedal); a bigger buffer
 # makes the host wait for more packets and the read fails.
 _buffer = bytearray(8)
 _last_report = None
+_next_connect = 0
 
 
 def init():
@@ -50,17 +58,20 @@ def _connect():
 def poll():
     """Returns the new report when it differs from the last one, else None."""
 
-    global _last_report
+    global _last_report, _next_connect
 
     if _device is None:
+        if time.monotonic() < _next_connect:
+            return None
+
+        _next_connect = time.monotonic() + CONNECT_POLL_INTERVAL
         _connect()
 
         if _device is None:
-            time.sleep(0.5)
             return None
 
     try:
-        count = _device.read(ENDPOINT_IN, _buffer, timeout=1000)
+        count = _device.read(ENDPOINT_IN, _buffer, timeout=READ_TIMEOUT)
     except usb.core.USBTimeoutError:
         return None
     except usb.core.USBError as error:

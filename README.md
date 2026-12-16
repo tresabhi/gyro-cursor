@@ -99,6 +99,27 @@ Once **Bluetooth HID** and **Pedals** both show as connected, move your wrist to
 
 If the cursor moves the wrong way for how you wear the watch, tap **Settings** in the app. It shows the watch's x, y and z axes and lets you pick which one drives cursor x, cursor y and scrolling, and reverse each direction. These settings are saved on the watch.
 
+### Status light
+
+The NeoPixel on the ESP32-S3 Feather shows what the server is doing:
+
+| Light           | Meaning                                                             |
+| --------------- | ------------------------------------------------------------------- |
+| Blinking green  | The server is running and waiting for the watch to connect          |
+| Solid green     | The watch is connected                                              |
+| Solid yellow    | `config.py` was just reloaded without problems (lasts 2 seconds)    |
+| Blinking red    | `config.py` has an error; check the serial output                   |
+| Solid red       | The server crashed; check the serial output                         |
+| Off             | The board is starting up, or the server isn't running               |
+
+After the yellow, the light goes back to blinking or solid green.
+
+The USB Host FeatherWing has a green light of its own. It only shows that the board has power, and stays on no matter what the server is doing, so it's safe to ignore.
+
+Blinking red means `config.py` is missing, won't run, or has a missing or bad setting. None of it is applied, and the server stops working until you save a good `config.py`: the cursor turns off, held clicks are let go, and the pedals do nothing. If this happens at startup, the board doesn't even start its access point. Once `config.py` is fixed, the light turns yellow and everything picks up where it left off.
+
+Solid red stays on until the board restarts. Fix the error, then save any file on `CIRCUITPY` (or run `./scripts/upload.sh`) to restart it.
+
 ### Reconnecting to Wi-Fi
 
 You only join the board's access point by hand once. Wear OS won't auto-join it again on its own: because it has no internet, Android blocks auto-join for it, and apps can't tell Android to use a saved network. So the app remembers the network itself:

@@ -224,6 +224,28 @@ def sync_messages():
     return messages
 
 
+def hold(index, pressed):
+    """Tracks a pedal change without acting on it, for while the server is
+    halted, so held pedals aren't mistaken for fresh presses later."""
+
+    _held[index] = pressed
+
+
+def halt_messages():
+    """Lets go of every click and turns the cursor off."""
+
+    messages = []
+
+    for click_id in _clicks:
+        if _sent[click_id]:
+            _sent[click_id] = False
+            messages.append(_click_message(click_id, False))
+
+    messages.append("mode off")
+
+    return messages
+
+
 def handle(index, pressed):
     """Applies one pedal change and returns the messages to send."""
 

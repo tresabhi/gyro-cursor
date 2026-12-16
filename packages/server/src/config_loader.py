@@ -130,26 +130,29 @@ def _check(key, value):
         _check_number(value, 0, False)
 
 
-def _parse(source, fallback):
-    """config.py's text -> every key's value. A key that is missing or bad
-    takes its value from fallback instead. Raises if the file won't run."""
+def _parse(source):
+    """config.py's text -> every key's value. Raises ValueError, listing every
+    problem, if the file is missing, won't run, or has a missing or bad key."""
 
     if source is None:
-        print(
-            "WARNING: config.py not found; using defaults. "
-            "Copy config.template.py to config.py."
+        raise ValueError(
+            "config.py not found; copy config.template.py to config.py"
         )
 
-        return dict(fallback)
-
     loaded = {}
-    exec(source, loaded)
+
+    try:
+        exec(source, loaded)
+
+    except Exception as error:
+        raise ValueError(f"config.py won't run: {error!r}")
+
     values = {}
+    problems = []
 
     for key in KEYS:
         if key not in loaded:
-            print(f"WARNING: {key} missing from config.py; keeping {fallback[key]!r}")
-            values[key] = fallback[key]
+            problems.append(f"{key} is missing")
             continue
 
         value = loaded[key]
@@ -162,11 +165,13 @@ def _parse(source, fallback):
             _check(key, value)
 
         except ValueError as error:
-            print(f"WARNING: bad {key} {loaded[key]!r}: {error}; keeping {fallback[key]!r}")
-            values[key] = fallback[key]
+            problems.append(f"bad {key} {loaded[key]!r}: {error}")
             continue
 
         values[key] = value
+
+    if problems:
+        raise ValueError("; ".join(problems))
 
     return values
 
@@ -180,23 +185,24 @@ def apply(values):
         globals()[key] = values[key]
 
 
-_defaults = {key: _defaults[key] for key in KEYS}
-_source = _read_source()
+# Placeholders until config.py loads, so importers can see every key.
+apply({key: _defaults[key] for key in KEYS})
+del _defaults
 
-try:
-    apply(_parse(_source, _defaults))
+# Whether the last read of config.py was good and is in effect.
+ok = False
 
-except Exception as error:
-    print(f"WARNING: config.py can't be read, using defaults: {error!r}")
-    apply(_defaults)
+# Nothing read yet, so the first poll always reports a change.
+_source = object()
 
 
 def poll():
-    """Re-reads config.py. Returns None if it hasn't changed, else the values
-    that were in effect before, so a caller that rejects the new ones can put
-    them back with apply()."""
+    """Re-reads config.py. Returns None if it hasn't changed. Otherwise sets
+    ok, applies the new values if they're good, and returns the values that
+    were in effect before, so a caller that rejects the new ones can put them
+    back with apply() and set ok to False."""
 
-    global _source
+    global _source, ok
 
     source = _read_source()
 
@@ -204,16 +210,18 @@ def poll():
         return None
 
     _source = source
+    previous = current()
 
     try:
-        values = _parse(source, current())
+        values = _parse(source)
 
-    except Exception as error:
-        print(f"WARNING: config.py not reloaded: {error!r}")
+    except ValueError as error:
+        print(f"ERROR: {error}")
+        ok = False
 
-        return None
+        return previous
 
-    previous = current()
     apply(values)
+    ok = True
 
     return previous
