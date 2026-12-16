@@ -239,12 +239,6 @@ public class GyroService extends Service implements SensorEventListener {
     // the magnitude matters for this one
     private volatile Vector3 gyroscope_vec = new Vector3();
 
-    // which gyroscope axis drives cursor x, cursor y and the scroll wheel,
-    // as sign * (1 + axis index); the server overrides these on connect
-    private volatile int cursorXAxis = -3;
-    private volatile int cursorYAxis = -1;
-    private volatile int scrollAxis = 1;
-
     private final BluetoothHidDevice.Callback callback = new BluetoothHidDevice.Callback() {
         @Override
         public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean registered) {
@@ -360,6 +354,8 @@ public class GyroService extends Service implements SensorEventListener {
 
         instance = this;
 
+        AxisSettings.load(this);
+
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(
                 CHANNEL_ID, "Running in background", NotificationManager.IMPORTANCE_LOW));
 
@@ -425,22 +421,6 @@ public class GyroService extends Service implements SensorEventListener {
             @Override
             public void onClickFreezeChanged(long ms) {
                 clickFreezeNs = ms * 1_000_000L;
-            }
-
-            @Override
-            public void onAxesChanged(String cursorX, String cursorY, String scroll) {
-                int x = parseAxis(cursorX);
-                int y = parseAxis(cursorY);
-                int sc = parseAxis(scroll);
-
-                if (x == 0 || y == 0 || sc == 0) {
-                    Log.w(TAG, "Bad axes: " + cursorX + " " + cursorY + " " + scroll);
-                    return;
-                }
-
-                cursorXAxis = x;
-                cursorYAxis = y;
-                scrollAxis = sc;
             }
 
             @SuppressLint("MissingPermission")
@@ -814,18 +794,6 @@ public class GyroService extends Service implements SensorEventListener {
         }
     }
 
-    // "+x" -> 1, "-z" -> -3, etc.; 0 if malformed
-    static int parseAxis(String axis) {
-        if (axis.length() != 2) {
-            return 0;
-        }
-
-        int sign = axis.charAt(0) == '+' ? 1 : axis.charAt(0) == '-' ? -1 : 0;
-        int index = "xyz".indexOf(axis.charAt(1));
-
-        return index < 0 ? 0 : sign * (index + 1);
-    }
-
     // angular velocity (rad/s) about the given signed axis
     private static double axisRate(Vector3 v, int axis) {
         double value;
@@ -932,7 +900,7 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         Vector3 gyro = gyroscope_vec;
-        Vector3 displacement = new Vector3(axisRate(gyro, cursorXAxis), axisRate(gyro, cursorYAxis), 0)
+        Vector3 displacement = new Vector3(axisRate(gyro, AxisSettings.get(Motion.CURSOR_X)), axisRate(gyro, AxisSettings.get(Motion.CURSOR_Y)), 0)
                 .multiply(sensitivity)
                 .multiply(deltaTime);
         smooth.add(displacement);
@@ -945,11 +913,11 @@ public class GyroService extends Service implements SensorEventListener {
         sendHidReport((byte) quantized.x, (byte) quantized.y);
     }
 
-    // rotation about scrollAxis, integrated into an angle; scroll speed grows
+    // rotation about the scroll axis, integrated into an angle; scroll speed grows
     // with how far past the deadzone it is
     @RequiresPermission(Manifest.permission.BLUETOOTH_CONNECT)
     private void processScroll(float deltaTime) {
-        scrollAngleDeg += Math.toDegrees(axisRate(gyroscope_vec, scrollAxis)) * deltaTime;
+        scrollAngleDeg += Math.toDegrees(axisRate(gyroscope_vec, AxisSettings.get(Motion.SCROLL))) * deltaTime;
 
         double excessDeg = Math.abs(scrollAngleDeg) - SCROLL_DEADZONE_DEG;
 

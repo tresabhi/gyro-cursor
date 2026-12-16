@@ -54,7 +54,7 @@ No extra libraries are needed: the server only uses modules built into CircuitPy
    cp packages/server/config.template.py packages/server/config.py
    ```
 
-   The template explains every setting, including which pedal does what and which watch axis drives the cursor. `config.py` is git-ignored.
+   The template explains every setting, including which pedal does what. `config.py` is git-ignored.
 
 3. Upload the server to the board:
 
@@ -96,3 +96,5 @@ Either download the `debug` APK from the latest run of the [App workflow](../../
 4. In the app, scroll to **Devices** and tap your computer. Accept the pairing request on both sides.
 
 Once **Bluetooth HID** and **Pedals** both show as connected, move your wrist to move the cursor. With the default config, the middle pedal left-clicks, the right pedal right-clicks, holding the left pedal scrolls, and pressing left and right together turns the cursor on or off.
+
+If the cursor moves the wrong way for how you wear the watch, tap **Settings** in the app. It shows the watch's x, y and z axes and lets you pick which one drives cursor x, cursor y and scrolling, and reverse each direction. These settings are saved on the watch.

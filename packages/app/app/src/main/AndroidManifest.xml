@@ -45,5 +45,6 @@
         <activity android:name=".ConnectingActivity" />
         <activity android:name=".ForwardChooserActivity" />
         <activity android:name=".EyeCandyActivity" />
+        <activity android:name=".SettingsActivity" />
     </application>
 </manifest>

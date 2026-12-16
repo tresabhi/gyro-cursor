@@ -15,6 +15,8 @@ public class MainActivity extends ComponentActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        AxisSettings.load(this);
+
         MainScreenKt.showMainScreen(this, GyroService.ui, () -> {
             GyroService service = GyroService.getInstance();
 

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,7 +54,10 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.tresabhi.gyrocursor.AxisSettings
+import com.tresabhi.gyrocursor.Motion
 import com.tresabhi.gyrocursor.R
+import com.tresabhi.gyrocursor.SettingsActivity
 import com.tresabhi.gyrocursor.ui.theme.GyroCursorTheme
 import com.tresabhi.gyrocursor.ui.theme.StatusGood
 import com.tresabhi.gyrocursor.ui.theme.StatusPending
@@ -108,6 +114,23 @@ private fun Tone.color(): Color = when (this) {
     Tone.BAD -> MaterialTheme.colorScheme.error
 }
 
+// The scaffold's padding, horizontal margins included, but like the settings
+// app with enough room below the last item to scroll it to the middle.
+@Composable
+internal fun listPadding(contentPadding: PaddingValues): PaddingValues {
+    val layoutDirection = LocalLayoutDirection.current
+    val bottomPadding = LocalConfiguration.current.screenHeightDp.dp / 2 - ButtonDefaults.Height / 2
+
+    return PaddingValues(
+        start = contentPadding.calculateStartPadding(layoutDirection),
+        top = contentPadding.calculateTopPadding(),
+        end = contentPadding.calculateEndPadding(layoutDirection),
+        bottom = maxOf(contentPadding.calculateBottomPadding(), bottomPadding),
+    )
+}
+
+internal val StatusDotSize = 10.dp
+
 private fun String.sentenceCase(): String = replaceFirstChar { it.uppercase() }
 
 @Composable
@@ -122,14 +145,7 @@ fun MainScreen(
 
     AppScaffold {
         ScreenScaffold(scrollState = listState) { contentPadding ->
-            // like the settings app, leave enough room below the last item to scroll it to the middle
-            val bottomPadding = LocalConfiguration.current.screenHeightDp.dp / 2 - ButtonDefaults.Height / 2
-            val padding = PaddingValues(
-                top = contentPadding.calculateTopPadding(),
-                bottom = maxOf(contentPadding.calculateBottomPadding(), bottomPadding),
-            )
-
-            TransformingLazyColumn(state = listState, contentPadding = padding) {
+            TransformingLazyColumn(state = listState, contentPadding = listPadding(contentPadding)) {
                 item {
                     ListHeader(
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
@@ -151,6 +167,20 @@ fun MainScreen(
                             context.startActivity(Intent(Settings.ACTION_SETTINGS))
                         }
                     }
+                }
+
+                item {
+                    val context = LocalContext.current
+                    val axes = Motion.entries.joinToString(" ") { AxisSettings.name(AxisSettings.get(it)) }
+
+                    FilledTonalButton(
+                        onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) },
+                        modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
+                        transformation = SurfaceTransformation(spec),
+                        icon = { AxesBadge(Modifier.size(StatusDotSize)) },
+                        label = { Text("Axes") },
+                        secondaryLabel = { Text("Configured as $axes", maxLines = 1) },
+                    )
                 }
 
                 item {
@@ -206,7 +236,7 @@ private fun TransformingLazyColumnItemScope.StatusCard(
         ) {
             Box(
                 Modifier
-                    .size(10.dp)
+                    .size(StatusDotSize)
                     .background(status.tone.color(), CircleShape)
             )
             Column {

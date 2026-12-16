@@ -8,9 +8,6 @@ KEYS = [
     "SCROLL_PEDAL",
     "TOGGLE_PEDALS",
     "CLICK_FREEZE",
-    "CURSOR_X_AXIS",
-    "CURSOR_Y_AXIS",
-    "SCROLL_AXIS",
 ]
 
 # Only read while starting up, so changing them needs a restart.
