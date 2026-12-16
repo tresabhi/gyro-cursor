@@ -5,9 +5,14 @@
 #   ["middle", ("left", "right")]  alternatives: any one of them
 #   None or []                 unbound
 # Three actions:
-#   LEFT_CLICK_PEDAL / RIGHT_CLICK_PEDAL: mouse button held while active
-#   SCROLL_PEDAL:  scroll instead of moving the cursor while active
-#   TOGGLE_PEDALS: turn the cursor on/off each time it becomes active
+#   LEFT_CLICK_PEDAL / RIGHT_CLICK_PEDAL: hold the mouse button down, as
+#     LEFT_CLICK_METHOD / RIGHT_CLICK_METHOD say
+#   SCROLL_PEDAL:  scroll instead of moving the cursor, as SCROLL_METHOD says
+#   DISABLE_PEDALS: turn the cursor off, as DISABLE_METHOD says
+# where a method is one of:
+#   "toggle"         flip on/off each time the binding becomes active
+#   "when_holding"   on while the binding is active
+#   "when_released"  on unless the binding is active
 # Once a chord is complete, its pedals belong to it until all of them are
 # back up, so a chord never leaks into a smaller binding sharing its pedals.
 
@@ -20,10 +25,14 @@ PEDAL_INDICES = {"left": 0, "middle": 1, "right": 2}
 LEFT_CLICK_ID = 1
 RIGHT_CLICK_ID = 2
 
+METHODS = ("toggle", "when_holding", "when_released")
+
 
 def _pedal_index(name):
     if name not in PEDAL_INDICES:
-        raise ValueError(f"Unknown pedal {name!r}; use one of {list(PEDAL_INDICES)}")
+        raise ValueError(
+            f"Unknown pedal {name!r}; use one of {list(PEDAL_INDICES)}"
+        )
 
     return PEDAL_INDICES[name]
 
@@ -37,7 +46,9 @@ def _combo(value):
     if isinstance(value, tuple) and len(value) > 0:
         return tuple(_pedal_index(name) for name in value)
 
-    raise ValueError(f"Bad pedal binding {value!r}; use a name or a tuple of names")
+    raise ValueError(
+        f"Bad pedal binding {value!r}; use a name or a tuple of names"
+    )
 
 
 def _binding(value):
@@ -52,43 +63,104 @@ def _binding(value):
     return [_combo(value)]
 
 
-_scroll = []
-_toggle = []
-# Wire id -> combos for each click.
+class _Switch:
+    """An on/off state driven by a binding and a method."""
+
+    def __init__(self, name, combos, method):
+        if method not in METHODS:
+            raise ValueError(
+                f"Unknown {name} {method!r}; use one of {list(METHODS)}"
+            )
+
+        self.combos = combos
+        self.method = method
+        # Whether "toggle" has it on; the other methods ignore this.
+        self.toggled_on = False
+        # Whether each combo was active last time, to toggle on the edge.
+        self.was = []
+
+    def keep_state(self, old):
+        """Carries the toggled state over from the switch this replaces, and
+        treats pedals already held as old news so they don't toggle."""
+
+        if old is not None:
+            self.toggled_on = old.toggled_on
+
+        self.was = [_active(c) for c in self.combos]
+
+    def update(self):
+        for n, combo in enumerate(self.combos):
+            now = _active(combo)
+
+            if now and not self.was[n] and self.method == "toggle":
+                self.toggled_on = not self.toggled_on
+
+            self.was[n] = now
+
+    def on(self):
+        if self.method == "when_holding":
+            return _any_active(self.combos)
+
+        if self.method == "when_released":
+            return not _any_active(self.combos)
+
+        return self.toggled_on
+
+
+_scroll = None
+_disable = None
+# Wire id -> switch for each click.
 _clicks = {}
 # Every multi-pedal combo, so we can tell when one claims its pedals.
 _chords = []
-# Whether each toggle combo was active last time, to toggle on the edge.
-_toggle_was = []
 
 
 def _configure():
     """Rebuilds the bindings from src.config_loader. Raises ValueError, before
     changing anything, if a value is bad."""
 
-    global _scroll, _toggle, _clicks, _chords, _toggle_was
+    global _scroll, _disable, _clicks, _chords
 
-    scroll = _binding(src.config_loader.SCROLL_PEDAL)
-    toggle = _binding(src.config_loader.TOGGLE_PEDALS)
+    scroll = _Switch(
+        "SCROLL_METHOD",
+        _binding(src.config_loader.SCROLL_PEDAL),
+        src.config_loader.SCROLL_METHOD,
+    )
+    disable = _Switch(
+        "DISABLE_METHOD",
+        _binding(src.config_loader.DISABLE_PEDALS),
+        src.config_loader.DISABLE_METHOD,
+    )
     clicks = {
-        LEFT_CLICK_ID: _binding(src.config_loader.LEFT_CLICK_PEDAL),
-        RIGHT_CLICK_ID: _binding(src.config_loader.RIGHT_CLICK_PEDAL),
+        LEFT_CLICK_ID: _Switch(
+            "LEFT_CLICK_METHOD",
+            _binding(src.config_loader.LEFT_CLICK_PEDAL),
+            src.config_loader.LEFT_CLICK_METHOD,
+        ),
+        RIGHT_CLICK_ID: _Switch(
+            "RIGHT_CLICK_METHOD",
+            _binding(src.config_loader.RIGHT_CLICK_PEDAL),
+            src.config_loader.RIGHT_CLICK_METHOD,
+        ),
     }
     chords = []
 
-    for combos in [scroll, toggle] + list(clicks.values()):
-        for c in combos:
+    for switch in [scroll, disable] + list(clicks.values()):
+        for c in switch.combos:
             if len(c) > 1 and c not in chords:
                 chords.append(c)
 
-    _scroll, _toggle, _clicks, _chords = scroll, toggle, clicks, chords
     _latched.clear()
-    # Pedals already held shouldn't toggle just because the binding changed.
-    _toggle_was = [_active(c) for c in _toggle]
+    scroll.keep_state(_scroll)
+    disable.keep_state(_disable)
+
+    for click_id, switch in clicks.items():
+        switch.keep_state(_clicks.get(click_id))
+
+    _scroll, _disable, _clicks, _chords = scroll, disable, clicks, chords
 
 
 _held = [False] * len(PEDAL_INDICES)
-_enabled = True
 # Chords that went down together and still have a pedal held.
 _latched = []
 # Wire id -> whether the watch was told that click is down.
@@ -115,16 +187,19 @@ def _any_active(combos):
 
 
 def current():
-    if not _enabled:
+    if _disable.on():
         return "off"
 
-    if _any_active(_scroll):
+    if _scroll.on():
         return "scroll"
 
     return "cursor"
 
 
 _configure()
+
+for _click_id, _switch in _clicks.items():
+    _sent[_click_id] = _switch.on()
 
 
 def _mode_message():
@@ -152,8 +227,6 @@ def sync_messages():
 def handle(index, pressed):
     """Applies one pedal change and returns the messages to send."""
 
-    global _enabled
-
     before = current()
     messages = []
 
@@ -166,16 +239,12 @@ def handle(index, pressed):
         if chord not in _latched and all(_held[i] for i in chord):
             _latched.append(chord)
 
-    for n, combo in enumerate(_toggle):
-        now = _active(combo)
+    _scroll.update()
+    _disable.update()
 
-        if now and not _toggle_was[n]:
-            _enabled = not _enabled
-
-        _toggle_was[n] = now
-
-    for click_id, combos in _clicks.items():
-        want = _any_active(combos)
+    for click_id, switch in _clicks.items():
+        switch.update()
+        want = switch.on()
 
         if want != _sent[click_id]:
             _sent[click_id] = want
@@ -195,7 +264,7 @@ def reconfigure():
 
     _configure()
 
-    for click_id, combos in _clicks.items():
-        _sent[click_id] = _any_active(combos)
+    for click_id, switch in _clicks.items():
+        _sent[click_id] = switch.on()
 
     return sync_messages()

@@ -4,9 +4,13 @@ KEYS = [
     "SERVER_IP_TIMEOUT",
     "SERVER_IP_POLL_INTERVAL",
     "LEFT_CLICK_PEDAL",
+    "LEFT_CLICK_METHOD",
     "RIGHT_CLICK_PEDAL",
+    "RIGHT_CLICK_METHOD",
     "SCROLL_PEDAL",
-    "TOGGLE_PEDALS",
+    "SCROLL_METHOD",
+    "DISABLE_PEDALS",
+    "DISABLE_METHOD",
     "CLICK_FREEZE",
 ]
 
@@ -34,7 +38,10 @@ def _parse(source):
     """config.py's text -> every key's value, falling back to the defaults."""
 
     if source is None:
-        print("WARNING: config.py not found; using defaults. Copy config.template.py to config.py.")
+        print(
+            "WARNING: config.py not found; using defaults. "
+            "Copy config.template.py to config.py."
+        )
 
         return {key: _defaults[key] for key in KEYS}
 

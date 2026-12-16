@@ -22,7 +22,9 @@ def init():
     global _host
 
     # Must stay referenced, or the host controller is torn down.
-    _host = max3421e.Max3421E(board.SPI(), chip_select=CHIP_SELECT_PIN, irq=IRQ_PIN)
+    _host = max3421e.Max3421E(
+        board.SPI(), chip_select=CHIP_SELECT_PIN, irq=IRQ_PIN
+    )
 
     print("USB host started")
 
