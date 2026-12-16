@@ -211,6 +211,11 @@ public class GyroService extends Service implements SensorEventListener {
     // own, so refuse it until the user taps it again
     private volatile BluetoothDevice declinedDevice;
 
+    // the host to reconnect to on startup: the last one connected, until the
+    // user disconnects from it
+    private static final String CONNECTION_PREFS = "connection";
+    private static final String LAST_DEVICE_KEY = "last_device";
+
     private PedalSocketClient pedalSocketClient;
 
     private SensorManager sensorManager;
@@ -273,6 +278,7 @@ public class GyroService extends Service implements SensorEventListener {
                 }
 
                 targetDevice = device;
+                rememberLastDevice(device.getAddress());
                 runOnUiThread(() -> {
                     stopScanning();
                     setConnecting(null);
@@ -524,7 +530,48 @@ public class GyroService extends Service implements SensorEventListener {
 
         setupHidProfile();
         loadPairedDevices();
-        startDeviceDiscovery();
+
+        if (!reconnectLastDevice()) {
+            startDeviceDiscovery();
+        }
+    }
+
+    private void rememberLastDevice(String address) {
+        getSharedPreferences(CONNECTION_PREFS, MODE_PRIVATE).edit().putString(LAST_DEVICE_KEY, address).apply();
+    }
+
+    // main thread: connects to the remembered host once the HID app registers,
+    // instead of scanning; false if there's none or it's no longer paired
+    @SuppressLint("MissingPermission")
+    private boolean reconnectLastDevice() {
+        String address = getSharedPreferences(CONNECTION_PREFS, MODE_PRIVATE).getString(LAST_DEVICE_KEY, null);
+        Log.d(TAG, "Last device: " + address);
+
+        if (address == null || bluetoothAdapter == null || !BluetoothAdapter.checkBluetoothAddress(address)) {
+            return false;
+        }
+
+        BluetoothDevice device = bluetoothAdapter.getRemoteDevice(address);
+
+        if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
+            Log.d(TAG, "Last device is no longer paired");
+            return false;
+        }
+
+        Log.d(TAG, "Reconnecting to last device");
+        stopScanning();
+        setConnecting(device);
+
+        if (hidRegistered) {
+            connectHid(device);
+        } else {
+            // the profile proxy and registration are still on their way;
+            // onAppStatusChanged connects once they land
+            pendingConnectDevice = device;
+            showHid("reconnecting to " + displayName(device) + "...", Tone.PENDING);
+        }
+
+        return true;
     }
 
     // main thread
@@ -532,13 +579,17 @@ public class GyroService extends Service implements SensorEventListener {
         hidHandler.post(this::toggleMode);
     }
 
-    // main thread: while connected this is a one-off scan, otherwise it
-    // starts the continuous one over
+    // main thread: while connected this disconnects, otherwise it starts the
+    // continuous scan over
     public void onSearchClick() {
-        if (targetDevice == null) {
-            keepScanning = true;
+        BluetoothDevice device = targetDevice;
+
+        if (device != null) {
+            disconnectHid(device);
+            return;
         }
 
+        keepScanning = true;
         startDeviceDiscovery();
     }
 
@@ -564,6 +615,7 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         declinedDevice = device;
+        rememberLastDevice(null);
         showHid("disconnecting from " + displayName(device) + "...", Tone.PENDING);
 
         if (!hidDeviceProfile.disconnect(device)) {
@@ -943,10 +995,14 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         Vector3 gyro = gyroscope_vec;
+        double xRate = Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_X)));
+        double yRate = Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_Y)));
+        // gains from the combined turn rate, so a diagonal doesn't bend
+        double turnRate = Math.hypot(xRate, yRate);
         // degrees turned this frame times notches per degree
         Vector3 displacement = new Vector3(
-                Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_X))) * AxisSettings.speed(Motion.CURSOR_X),
-                Math.toDegrees(axisRate(gyro, AxisSettings.get(Motion.CURSOR_Y))) * AxisSettings.speed(Motion.CURSOR_Y),
+                xRate * AxisSettings.speed(Motion.CURSOR_X) * AxisSettings.gain(Acceleration.CURSOR_X, turnRate),
+                yRate * AxisSettings.speed(Motion.CURSOR_Y) * AxisSettings.gain(Acceleration.CURSOR_Y, turnRate),
                 0
         ).multiply(deltaTime);
         smooth.add(displacement);

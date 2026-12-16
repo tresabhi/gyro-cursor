@@ -25,10 +25,7 @@ import androidx.wear.compose.material3.lazy.TransformationSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,9 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -67,6 +62,7 @@ import androidx.wear.compose.material3.SwitchButtonColors
 import androidx.wear.compose.material3.SwitchButtonDefaults
 import androidx.wear.compose.material3.lazy.rememberTransformationSpec
 import androidx.wear.compose.material3.lazy.transformedHeight
+import com.tresabhi.gyrocursor.Acceleration
 import com.tresabhi.gyrocursor.AxisSettings
 import com.tresabhi.gyrocursor.Motion
 import kotlin.math.abs
@@ -91,7 +87,7 @@ fun SettingsScreen() {
                         modifier = Modifier.fillMaxWidth().transformedHeight(this, spec),
                         transformation = SurfaceTransformation(spec),
                     ) {
-                        Text("Axes", style = MaterialTheme.typography.titleMedium)
+                        Text("Settings", style = MaterialTheme.typography.titleMedium)
                     }
                 }
 
@@ -132,7 +128,12 @@ fun SettingsScreen() {
                     }
 
                     item { SpeedButton(motion, spec) }
+
+                    Acceleration.of(motion)?.let { acceleration ->
+                        item { AccelerationButton(acceleration, spec) }
+                    }
                 }
+
             }
         }
     }
@@ -176,32 +177,77 @@ private fun AxisPicker(motion: Motion) {
 private fun TransformingLazyColumnItemScope.SpeedButton(motion: Motion, spec: TransformationSpec) {
     val color = AXIS_COLORS[abs(AxisSettings.get(motion)) - 1]
     var open by remember { mutableStateOf(false) }
+    val text = stepText(AxisSettings.speed(motion), motion.speedMax, motion.speedSteps)
 
     SubmenuButton(
         onClick = { open = true },
         spec = spec,
         label = "Speed",
-        secondaryLabel = "${speedText(motion)} ${motion.speedUnit}",
+        secondaryLabel = "$text ${motion.speedUnit}",
     )
 
     Dialog(visible = open, onDismissRequest = { open = false }) {
-        SpeedStepper(motion, color)
+        ValueStepper(
+            title = "${motion.label} speed",
+            value = { AxisSettings.speed(motion) },
+            onValueChange = { AxisSettings.setSpeed(motion, it) },
+            max = motion.speedMax,
+            steps = motion.speedSteps,
+            unit = motion.speedUnit,
+            color = color,
+        )
+    }
+}
+
+@Composable
+private fun TransformingLazyColumnItemScope.AccelerationButton(acceleration: Acceleration, spec: TransformationSpec) {
+    val motion = acceleration.motion
+    val color = AXIS_COLORS[abs(AxisSettings.get(motion)) - 1]
+    var open by remember { mutableStateOf(false) }
+    val rate = AxisSettings.rate(acceleration)
+
+    SubmenuButton(
+        onClick = { open = true },
+        spec = spec,
+        label = "Acceleration",
+        secondaryLabel = if (rate == 0f) "Off" else "${stepText(rate, acceleration.max, acceleration.steps)} ${acceleration.unit}",
+    )
+
+    Dialog(visible = open, onDismissRequest = { open = false }) {
+        ValueStepper(
+            title = "${motion.label} acceleration",
+            value = { AxisSettings.rate(acceleration) },
+            onValueChange = { AxisSettings.setRate(acceleration, it) },
+            max = acceleration.max,
+            steps = acceleration.steps,
+            unit = acceleration.unit,
+            color = color,
+        )
     }
 }
 
 private const val CROWN_PX_PER_STEP = 24f
 
+// a full-screen Stepper from 0 to max, which the crown also turns
 @Composable
-private fun SpeedStepper(motion: Motion, color: Color) {
-    val range = 0f..motion.speedMax
-    val step = motion.speedMax / (motion.speedSteps + 1)
+private fun ValueStepper(
+    title: String,
+    value: () -> Float,
+    onValueChange: (Float) -> Unit,
+    max: Float,
+    steps: Int,
+    unit: String,
+    color: Color,
+) {
+    val range = 0f..max
+    val step = max / (steps + 1)
     val focusRequester = remember { FocusRequester() }
     var crown by remember { mutableFloatStateOf(0f) }
 
-    fun nudge(steps: Int) {
-        val next = (AxisSettings.speed(motion) + steps * step).coerceIn(range)
+    fun nudge(count: Int) {
+        val next = (value() + count * step).coerceIn(range)
         // snap so repeated float steps don't drift off the grid
-        AxisSettings.setSpeed(motion, (Math.round(next / step) * step).coerceIn(range))
+        onValueChange((Math.round(next / step) * step).coerceIn(range))
     }
 
     Box(
@@ -209,11 +255,11 @@ private fun SpeedStepper(motion: Motion, color: Color) {
             .fillMaxSize()
             .onRotaryScrollEvent {
                 crown += it.verticalScrollPixels
-                val steps = (crown / CROWN_PX_PER_STEP).toInt()
+                val count = (crown / CROWN_PX_PER_STEP).toInt()
 
-                if (steps != 0) {
-                    crown -= steps * CROWN_PX_PER_STEP
-                    nudge(steps)
+                if (count != 0) {
+                    crown -= count * CROWN_PX_PER_STEP
+                    nudge(count)
                 }
 
                 true
@@ -222,22 +268,22 @@ private fun SpeedStepper(motion: Motion, color: Color) {
             .focusable(),
     ) {
         Stepper(
-            value = AxisSettings.speed(motion),
-            onValueChange = { AxisSettings.setSpeed(motion, it.coerceIn(range)) },
-            steps = motion.speedSteps,
+            value = value(),
+            onValueChange = { onValueChange(it.coerceIn(range)) },
+            steps = steps,
             valueRange = range,
             decreaseIcon = { SliderDefaults.DecreaseIcon() },
             increaseIcon = { SliderDefaults.IncreaseIcon() },
             colors = StepperDefaults.colors(buttonContainerColor = color, buttonIconColor = Color.Black),
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("${motion.label} speed", style = MaterialTheme.typography.labelMedium)
-                Text(speedText(motion), style = MaterialTheme.typography.displaySmall, color = color)
-                Text(motion.speedUnit, style = MaterialTheme.typography.bodySmall)
+                Text(title, style = MaterialTheme.typography.labelMedium)
+                Text(stepText(value(), max, steps), style = MaterialTheme.typography.displaySmall, color = color)
+                Text(unit, style = MaterialTheme.typography.bodySmall)
             }
         }
         StepperLevelIndicator(
-            value = { AxisSettings.speed(motion) },
+            value = value,
             valueRange = range,
             modifier = Modifier.align(Alignment.CenterStart),
             colors = LevelIndicatorDefaults.colors(indicatorColor = color),
@@ -248,10 +294,10 @@ private fun SpeedStepper(motion: Motion, color: Color) {
 }
 
 // whole numbers when the steps are whole, one decimal otherwise
-private fun speedText(motion: Motion): String {
-    val wholeSteps = motion.speedMax / (motion.speedSteps + 1) >= 1f
+private fun stepText(value: Float, max: Float, steps: Int): String {
+    val wholeSteps = max / (steps + 1) >= 1f
 
-    return (if (wholeSteps) "%.0f" else "%.1f").format(AxisSettings.speed(motion))
+    return (if (wholeSteps) "%.0f" else "%.1f").format(value)
 }
 
 // the whole card takes the axis's color; the switch alone shows on/off
@@ -274,34 +320,6 @@ private fun axisSwitchColors(color: Color): SwitchButtonColors {
         uncheckedTrackColor = Color.Transparent,
         uncheckedTrackBorderColor = ink,
     )
-}
-
-// a circle split into three 45 degree stripes, one per motion, each in the
-// color of the axis that drives it, running light to dark for a "+" axis and
-// dark to light for a "-" one
-@Composable
-fun AxesBadge(modifier: Modifier = Modifier) {
-    val values = Motion.entries.map { AxisSettings.get(it) }
-
-    Canvas(modifier.clip(CircleShape)) {
-        val stripe = size.width * sqrt(2f) / values.size
-        val radius = size.minDimension / 2
-
-        rotate(45f) {
-            for (index in values.indices) {
-                val color = AXIS_COLORS[abs(values[index]) - 1]
-                val light = lerp(color, Color.White, 0.15f)
-                val dark = lerp(color, Color.Black, 0.2f)
-                val ends = if (values[index] > 0) listOf(light, dark) else listOf(dark, light)
-
-                drawRect(
-                    Brush.verticalGradient(ends, startY = center.y - radius, endY = center.y + radius),
-                    topLeft = Offset(center.x - stripe * values.size / 2 + stripe * index, center.y - size.height),
-                    size = Size(stripe, size.height * 2),
-                )
-            }
-        }
-    }
 }
 
 private val LABEL_GAP = 5.dp

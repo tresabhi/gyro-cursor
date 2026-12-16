@@ -217,8 +217,14 @@ fun MainScreen(
                     SubmenuButton(
                         onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) },
                         spec = spec,
-                        label = "Axes",
-                        icon = { AxesBadge(Modifier.size(StatusDotSize)) },
+                        label = "Settings",
+                        icon = {
+                            Icon(
+                                painterResource(R.drawable.settings_icon),
+                                contentDescription = null,
+                                modifier = Modifier.size(ButtonDefaults.IconSize),
+                            )
+                        },
                     )
                 }
 
