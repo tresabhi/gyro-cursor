@@ -53,7 +53,7 @@ SCROLL_METHOD = "when_holding"
 # Disabling: the cursor stops moving entirely.
 
 DISABLE_PEDALS = ("left", "right")
-DISABLE_METHOD = "toggle"
+DISABLE_METHOD = "when_holding"
 
 
 # ─── Feel ────────────────────────────────────────────────────────────────────
