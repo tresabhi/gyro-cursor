@@ -23,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +56,6 @@ import com.tresabhi.gyrocursor.ui.theme.GyroCursorTheme
 import com.tresabhi.gyrocursor.ui.theme.StatusGood
 import com.tresabhi.gyrocursor.ui.theme.StatusPending
 import java.util.function.Consumer
-import kotlinx.coroutines.launch
 
 enum class Tone { GOOD, PENDING, BAD }
 
@@ -89,11 +87,16 @@ fun showMainScreen(
     activity: ComponentActivity,
     state: MainUiState,
     onModeClick: Runnable,
+    onSearchClick: Runnable,
     onDeviceClick: Consumer<String>,
 ) {
     activity.setContent {
         GyroCursorTheme {
-            MainScreen(state, onModeClick = { onModeClick.run() }) { onDeviceClick.accept(it) }
+            MainScreen(
+                state,
+                onModeClick = { onModeClick.run() },
+                onSearchClick = { onSearchClick.run() },
+            ) { onDeviceClick.accept(it) }
         }
     }
 }
@@ -107,14 +110,15 @@ private fun Tone.color(): Color = when (this) {
 
 private fun String.sentenceCase(): String = replaceFirstChar { it.uppercase() }
 
-// header, 3 status cards and the "Devices" header come before the first device
-private const val FIRST_DEVICE_INDEX = 5
-
 @Composable
-fun MainScreen(state: MainUiState, onModeClick: () -> Unit, onDeviceClick: (String) -> Unit) {
+fun MainScreen(
+    state: MainUiState,
+    onModeClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onDeviceClick: (String) -> Unit,
+) {
     val listState = rememberTransformingLazyColumnState()
     val spec = rememberTransformationSpec()
-    val scope = rememberCoroutineScope()
 
     AppScaffold {
         ScreenScaffold(scrollState = listState) { contentPadding ->
@@ -136,11 +140,7 @@ fun MainScreen(state: MainUiState, onModeClick: () -> Unit, onDeviceClick: (Stri
                 }
 
                 item { StatusCard("Mode", state.mode, spec, onModeClick) }
-                item {
-                    StatusCard("Bluetooth HID", state.hid, spec) {
-                        scope.launch { listState.animateScrollToItem(FIRST_DEVICE_INDEX) }
-                    }
-                }
+                item { StatusCard("Bluetooth HID", state.hid, spec, onSearchClick) }
                 item {
                     val context = LocalContext.current
 

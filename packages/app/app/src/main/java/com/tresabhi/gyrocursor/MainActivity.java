@@ -21,6 +21,12 @@ public class MainActivity extends ComponentActivity {
             if (service != null) {
                 service.onModeClick();
             }
+        }, () -> {
+            GyroService service = GyroService.getInstance();
+
+            if (service != null) {
+                service.onSearchClick();
+            }
         }, address -> {
             GyroService service = GyroService.getInstance();
 

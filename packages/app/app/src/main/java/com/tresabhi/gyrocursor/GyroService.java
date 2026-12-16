@@ -188,6 +188,10 @@ public class GyroService extends Service implements SensorEventListener {
     private final Map<String, BluetoothDevice> devices = new HashMap<>();
     private boolean bluetoothStarted = false;
     private boolean restartDiscoveryPending = false;
+    // main thread: a single inquiry only lasts ~12s, so keep rescanning until
+    // the user picks a device, otherwise hosts that turn discoverable later
+    // (e.g. GNOME only while its Bluetooth panel is open) are never seen
+    private boolean keepScanning = true;
     private BluetoothDevice pendingBondDevice;
     private BluetoothAdapter bluetoothAdapter;
     private BluetoothHidDevice hidDeviceProfile;
@@ -269,6 +273,7 @@ public class GyroService extends Service implements SensorEventListener {
 
                 targetDevice = device;
                 runOnUiThread(() -> {
+                    stopScanning();
                     ui.setConnectedAddress(device.getAddress());
                     showHid("connected to " + device.getAddress(), Tone.GOOD);
                 });
@@ -280,7 +285,11 @@ public class GyroService extends Service implements SensorEventListener {
                     runOnUiThread(() -> {
                         ui.setConnectedAddress(null);
                         showHid("disconnected, standby", Tone.BAD);
+                        resumeScanning();
                     });
+                } else if (targetDevice == null) {
+                    // a connection attempt that never got through
+                    runOnUiThread(() -> resumeScanning());
                 }
             }
         }
@@ -301,7 +310,10 @@ public class GyroService extends Service implements SensorEventListener {
             switch (action) {
                 case BluetoothAdapter.ACTION_DISCOVERY_STARTED:
                     Log.d(TAG, "Discovery started");
-                    showHid("scanning for devices...", Tone.PENDING);
+
+                    if (targetDevice == null) {
+                        showHid("scanning for devices...", Tone.PENDING);
+                    }
                     break;
 
                 case BluetoothAdapter.ACTION_DISCOVERY_FINISHED:
@@ -309,7 +321,7 @@ public class GyroService extends Service implements SensorEventListener {
 
                     // cancelDiscovery() is asynchronous, so a rescan requested
                     // mid-scan waits until the old one has actually stopped
-                    if (restartDiscoveryPending) {
+                    if (restartDiscoveryPending || (keepScanning && targetDevice == null)) {
                         restartDiscoveryPending = false;
                         startDeviceDiscovery();
                     } else if (targetDevice == null && pendingBondDevice == null) {
@@ -521,6 +533,16 @@ public class GyroService extends Service implements SensorEventListener {
         hidHandler.post(this::toggleMode);
     }
 
+    // main thread: while connected this is a one-off scan, otherwise it
+    // starts the continuous one over
+    public void onSearchClick() {
+        if (targetDevice == null) {
+            keepScanning = true;
+        }
+
+        startDeviceDiscovery();
+    }
+
     // main thread
     public void onDeviceClick(String address) {
         BluetoothDevice device = devices.get(address);
@@ -587,12 +609,12 @@ public class GyroService extends Service implements SensorEventListener {
         return name.trim();
     }
 
-    // unnamed devices stay hidden until ACTION_NAME_CHANGED gives them a name
+    // the name often only arrives later through ACTION_NAME_CHANGED
     private void addOrUpdateDevice(BluetoothDevice device) {
         String name = getDeviceName(device);
 
         if (name == null) {
-            return;
+            name = "Unnamed device";
         }
 
         BluetoothClass bluetoothClass = device.getBluetoothClass();
@@ -604,10 +626,8 @@ public class GyroService extends Service implements SensorEventListener {
 
     @SuppressLint("MissingPermission")
     private void proceedWithDevice(BluetoothDevice device) {
-        if (bluetoothAdapter != null && bluetoothAdapter.isDiscovering()) {
-            restartDiscoveryPending = false;
-            bluetoothAdapter.cancelDiscovery();
-        }
+        // scanning while pairing or connecting slows both down
+        stopScanning();
 
         // the HID Device profile won't bond on its own, so pair first and
         // connect once the bond completes
@@ -644,6 +664,7 @@ public class GyroService extends Service implements SensorEventListener {
         } else if (bondState == BluetoothDevice.BOND_NONE) {
             pendingBondDevice = null;
             showHid("pairing failed or was rejected", Tone.BAD);
+            resumeScanning();
         }
     }
 
@@ -654,6 +675,7 @@ public class GyroService extends Service implements SensorEventListener {
 
         if (hidDeviceProfile == null) {
             showHid("profile not ready yet", Tone.BAD);
+            resumeScanning();
             return;
         }
 
@@ -669,6 +691,7 @@ public class GyroService extends Service implements SensorEventListener {
         if (!hidDeviceProfile.connect(device)) {
             Log.w(TAG, "connect() returned false for " + device.getAddress());
             showHid("could not connect to " + device.getAddress(), Tone.BAD);
+            resumeScanning();
         }
     }
 
@@ -717,8 +740,6 @@ public class GyroService extends Service implements SensorEventListener {
             return;
         }
 
-        stopSensors();
-
         if (bluetoothAdapter.isDiscovering()) {
             // restarted from ACTION_DISCOVERY_FINISHED
             restartDiscoveryPending = true;
@@ -732,6 +753,27 @@ public class GyroService extends Service implements SensorEventListener {
         if (!started) {
             showHid("could not start scan, is Bluetooth on?", Tone.BAD);
         }
+    }
+
+    // main thread
+    @SuppressLint("MissingPermission")
+    private void stopScanning() {
+        keepScanning = false;
+        restartDiscoveryPending = false;
+
+        if (bluetoothAdapter != null && bluetoothAdapter.isDiscovering()) {
+            bluetoothAdapter.cancelDiscovery();
+        }
+    }
+
+    // main thread
+    private void resumeScanning() {
+        if (keepScanning) {
+            return;
+        }
+
+        keepScanning = true;
+        startDeviceDiscovery();
     }
 
     @SuppressLint("WakelockTimeout")
