@@ -57,6 +57,8 @@ while True:
 
     if src.socket_server.poll():
         # Bring a fresh client up to date.
+        src.socket_server.send(src.wifi.credentials_message())
+
         for line in src.modes.sync_messages():
             src.socket_server.send(line)
 

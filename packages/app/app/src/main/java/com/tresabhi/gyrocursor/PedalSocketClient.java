@@ -1,11 +1,13 @@
 package com.tresabhi.gyrocursor;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.wifi.WifiManager;
+import android.net.wifi.WifiNetworkSpecifier;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -38,6 +40,11 @@ public class PedalSocketClient {
     // server doesn't listen for UDP, so the packets are just dropped.
     private static final long KEEPALIVE_INTERVAL_MS = 20;
 
+    // where the server's SSID and password are kept once it has sent them
+    private static final String PREFS_NAME = "pedal_wifi";
+    private static final String PREF_SSID = "ssid";
+    private static final String PREF_PASSWORD = "password";
+
     public enum Status {
         // not connected to the server's access point
         WAITING_FOR_WIFI,
@@ -61,6 +68,7 @@ public class PedalSocketClient {
     }
 
     private final ConnectivityManager connectivityManager;
+    private final SharedPreferences prefs;
     private final Listener listener;
     // keeps the Wi-Fi radio out of power save, which otherwise batches
     // incoming packets and adds 100ms+ of jittery latency
@@ -71,15 +79,30 @@ public class PedalSocketClient {
     private Network wifiNetwork;
     private Socket socket;
     private Thread thread;
+    // the request that has Android join the server's access point itself,
+    // or null when there are no saved credentials or it hasn't been made yet
+    private NetworkCallback specifierCallback;
+    // {ssid, password} the server sent on the current connection, or null
+    // when not connected; guarded by lock
+    private String[] serverCredentials;
 
-    private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
+    // Takes whichever Wi-Fi network shows up first: one the user joined by
+    // hand, or the one Android joined for the specifier request.
+    private class NetworkCallback extends ConnectivityManager.NetworkCallback {
+        // guarded by lock
+        Network available;
+
         @Override
         public void onAvailable(Network network) {
             Log.d(TAG, "Wi-Fi network available: " + network);
 
             synchronized (lock) {
-                wifiNetwork = network;
-                lock.notifyAll();
+                available = network;
+
+                if (wifiNetwork == null) {
+                    wifiNetwork = network;
+                    lock.notifyAll();
+                }
             }
         }
 
@@ -87,19 +110,51 @@ public class PedalSocketClient {
         public void onLost(Network network) {
             Log.d(TAG, "Wi-Fi network lost: " + network);
 
+            boolean lost;
+
             synchronized (lock) {
-                if (network.equals(wifiNetwork)) {
-                    wifiNetwork = null;
-                    listener.onStatusChanged(Status.WAITING_FOR_WIFI);
+                if (network.equals(available)) {
+                    available = null;
+                }
+
+                lost = network.equals(wifiNetwork);
+
+                if (lost) {
+                    wifiNetwork = otherAvailableNetwork();
+
+                    if (wifiNetwork == null) {
+                        listener.onStatusChanged(Status.WAITING_FOR_WIFI);
+                    } else {
+                        lock.notifyAll();
+                    }
                 }
             }
 
-            closeSocket();
+            if (lost) {
+                closeSocket();
+            }
         }
-    };
+
+        @Override
+        public void onUnavailable() {
+            Log.d(TAG, "Specifier request unavailable");
+        }
+    }
+
+    private final NetworkCallback networkCallback = new NetworkCallback();
+
+    // call with lock held
+    private Network otherAvailableNetwork() {
+        if (networkCallback.available != null) {
+            return networkCallback.available;
+        }
+
+        return specifierCallback == null ? null : specifierCallback.available;
+    }
 
     public PedalSocketClient(Context context, Listener listener) {
         this.connectivityManager = context.getSystemService(ConnectivityManager.class);
+        this.prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         this.listener = listener;
 
         WifiManager wifiManager = context.getApplicationContext().getSystemService(WifiManager.class);
@@ -142,6 +197,17 @@ public class PedalSocketClient {
         }
 
         synchronized (lock) {
+            if (specifierCallback != null) {
+                try {
+                    connectivityManager.unregisterNetworkCallback(specifierCallback);
+                } catch (IllegalArgumentException ignored) {
+                }
+
+                specifierCallback = null;
+            }
+
+            networkCallback.available = null;
+            wifiNetwork = null;
             lock.notifyAll();
         }
 
@@ -151,6 +217,98 @@ public class PedalSocketClient {
             thread.interrupt();
             thread = null;
         }
+    }
+
+    // Called each time the app comes to the front, launch included. Saves the
+    // credentials if the server is connected, and asks Android to join its
+    // access point if no Wi-Fi network is up.
+    public void onForeground() {
+        String[] credentials;
+        boolean onWifi;
+
+        synchronized (lock) {
+            credentials = serverCredentials;
+            onWifi = wifiNetwork != null;
+        }
+
+        if (credentials != null) {
+            saveCredentials(credentials[0], credentials[1]);
+        }
+
+        if (!onWifi) {
+            requestSavedNetwork();
+        }
+    }
+
+    // Asks Android to join the server's access point with the credentials the
+    // server sent last time. The saved network itself is no help: Android
+    // stops auto-joining it once it fails the internet check, and apps can't
+    // tell it to connect to a saved network anyway. Replaces any earlier
+    // request, so Android tries again with the latest credentials.
+    private void requestSavedNetwork() {
+        String ssid = prefs.getString(PREF_SSID, null);
+        String password = prefs.getString(PREF_PASSWORD, null);
+
+        if (ssid == null || password == null) {
+            return;
+        }
+
+        synchronized (lock) {
+            if (!running) {
+                return;
+            }
+
+            if (specifierCallback != null) {
+                try {
+                    connectivityManager.unregisterNetworkCallback(specifierCallback);
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .setNetworkSpecifier(new WifiNetworkSpecifier.Builder()
+                            .setSsid(ssid)
+                            .setWpa2Passphrase(password)
+                            .build())
+                    .build();
+
+            specifierCallback = new NetworkCallback();
+            connectivityManager.requestNetwork(request, specifierCallback);
+        }
+
+        Log.d(TAG, "Requested saved network " + ssid);
+    }
+
+    // The server sends these on every connect; saving them is all that's
+    // needed for the next launch to join on its own.
+    private void saveCredentials(String ssid, String password) {
+        if (ssid.equals(prefs.getString(PREF_SSID, null))
+                && password.equals(prefs.getString(PREF_PASSWORD, null))) {
+            return;
+        }
+
+        prefs.edit()
+                .putString(PREF_SSID, ssid)
+                .putString(PREF_PASSWORD, password)
+                .apply();
+
+        Log.d(TAG, "Saved credentials for " + ssid);
+    }
+
+    private static String decodeHex(String hex) {
+        if (hex.length() % 2 != 0) {
+            throw new IllegalArgumentException("odd length");
+        }
+
+        byte[] bytes = new byte[hex.length() / 2];
+
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        }
+
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     private void closeSocket() {
@@ -201,6 +359,7 @@ public class PedalSocketClient {
             listener.onConnectionChanged(false);
 
             synchronized (lock) {
+                serverCredentials = null;
                 listener.onStatusChanged(wifiNetwork == null ? Status.WAITING_FOR_WIFI : Status.CONNECTING);
             }
 
@@ -285,6 +444,23 @@ public class PedalSocketClient {
                 listener.onClickFreezeChanged(Long.parseLong(parts[1]));
             } catch (NumberFormatException e) {
                 Log.w(TAG, "Bad click_freeze message: " + line);
+            }
+
+            return;
+        }
+
+        if (parts.length == 3 && parts[0].equals("wifi")) {
+            try {
+                String ssid = decodeHex(parts[1]);
+                String password = decodeHex(parts[2]);
+
+                synchronized (lock) {
+                    serverCredentials = new String[]{ssid, password};
+                }
+
+                saveCredentials(ssid, password);
+            } catch (IllegalArgumentException e) {
+                Log.w(TAG, "Bad wifi message: " + line);
             }
 
             return;

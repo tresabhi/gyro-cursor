@@ -98,3 +98,13 @@ Either download the `debug` APK from the latest run of the [App workflow](../../
 Once **Bluetooth HID** and **Pedals** both show as connected, move your wrist to move the cursor. With the default config, the middle pedal left-clicks, the right pedal right-clicks, holding the left pedal scrolls, and pressing left and right together turns the cursor on or off.
 
 If the cursor moves the wrong way for how you wear the watch, tap **Settings** in the app. It shows the watch's x, y and z axes and lets you pick which one drives cursor x, cursor y and scrolling, and reverse each direction. These settings are saved on the watch.
+
+### Reconnecting to Wi-Fi
+
+You only join the board's access point by hand once. Wear OS won't auto-join it again on its own: because it has no internet, Android blocks auto-join for it, and apps can't tell Android to use a saved network. So the app remembers the network itself:
+
+- **Saving:** whenever the app reaches the server, the server sends it the access point's SSID and password, and the app saves them on the watch. This happens on every connection to the server, and again each time the app is launched or brought back to the front while the server is connected.
+- **Joining:** each time the app is launched or brought back to the front while the watch isn't on Wi-Fi, it asks Android to join the saved access point. The first time, the watch asks you to allow Gyro Cursor to connect to it. After that, it connects without asking. While the app is running, Android rejoins on its own if the connection drops.
+- **Server connection:** as soon as the watch is on the access point, whether the app joined it or you did, the app connects to the server and retries every second until it gets through.
+
+If you change `SERVER_SSID` or `SERVER_PASSWORD`, join the new network by hand once and the app saves the new credentials.

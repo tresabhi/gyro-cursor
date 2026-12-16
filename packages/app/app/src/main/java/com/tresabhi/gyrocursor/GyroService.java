@@ -476,6 +476,10 @@ public class GyroService extends Service implements SensorEventListener {
             registerHidApp();
         }
 
+        if (pedalSocketClient != null) {
+            pedalSocketClient.onForeground();
+        }
+
         return START_NOT_STICKY;
     }
 
