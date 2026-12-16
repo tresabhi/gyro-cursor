@@ -48,6 +48,8 @@ public class PedalSocketClient {
     public enum Status {
         // not connected to the server's access point
         WAITING_FOR_WIFI,
+        // asking Android to join the access point with the saved credentials
+        JOINING_WIFI,
         // on the access point, but the TCP socket isn't up yet
         CONNECTING,
         CONNECTED,
@@ -123,7 +125,7 @@ public class PedalSocketClient {
                     wifiNetwork = otherAvailableNetwork();
 
                     if (wifiNetwork == null) {
-                        listener.onStatusChanged(Status.WAITING_FOR_WIFI);
+                        listener.onStatusChanged(offWifiStatus());
                     } else {
                         lock.notifyAll();
                     }
@@ -138,7 +140,22 @@ public class PedalSocketClient {
         @Override
         public void onUnavailable() {
             Log.d(TAG, "Specifier request unavailable");
+
+            synchronized (lock) {
+                if (specifierCallback == this) {
+                    specifierCallback = null;
+
+                    if (wifiNetwork == null) {
+                        listener.onStatusChanged(Status.WAITING_FOR_WIFI);
+                    }
+                }
+            }
         }
+    }
+
+    // call with lock held: what to show while off the access point
+    private Status offWifiStatus() {
+        return specifierCallback == null ? Status.WAITING_FOR_WIFI : Status.JOINING_WIFI;
     }
 
     private final NetworkCallback networkCallback = new NetworkCallback();
@@ -276,6 +293,10 @@ public class PedalSocketClient {
 
             specifierCallback = new NetworkCallback();
             connectivityManager.requestNetwork(request, specifierCallback);
+
+            if (wifiNetwork == null) {
+                listener.onStatusChanged(Status.JOINING_WIFI);
+            }
         }
 
         Log.d(TAG, "Requested saved network " + ssid);
@@ -360,7 +381,7 @@ public class PedalSocketClient {
 
             synchronized (lock) {
                 serverCredentials = null;
-                listener.onStatusChanged(wifiNetwork == null ? Status.WAITING_FOR_WIFI : Status.CONNECTING);
+                listener.onStatusChanged(wifiNetwork == null ? offWifiStatus() : Status.CONNECTING);
             }
 
             if (!running) {

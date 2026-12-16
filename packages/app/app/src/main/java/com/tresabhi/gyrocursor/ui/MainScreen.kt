@@ -6,9 +6,7 @@ import android.bluetooth.BluetoothClass
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -49,6 +46,7 @@ import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ListHeader
 import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.SurfaceTransformation
 import androidx.wear.compose.material3.Text
@@ -71,7 +69,7 @@ data class DeviceEntry(val address: String, val name: String, val deviceClass: I
 // written from the UI thread by GyroService, read by Compose
 class MainUiState {
     var hid by mutableStateOf(Status("initializing...", Tone.PENDING))
-    var mode by mutableStateOf(Status("cursor", Tone.GOOD))
+    var mode by mutableStateOf("cursor")
     var pedals by mutableStateOf(Status("not connected to Wi-Fi", Tone.BAD))
     var connectedAddress by mutableStateOf<String?>(null)
     // the device being paired with or connected to, until that lands or fails
@@ -130,7 +128,26 @@ internal fun listPadding(contentPadding: PaddingValues): PaddingValues {
     )
 }
 
-internal val StatusDotSize = 10.dp
+internal val StatusIconSize = 18.dp
+
+// a cross, a spinner or a checkmark, tinted to match
+@Composable
+private fun StatusIcon(tone: Tone) {
+    if (tone == Tone.PENDING) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(StatusIconSize),
+            colors = ProgressIndicatorDefaults.colors(indicatorColor = tone.color()),
+            strokeWidth = 2.dp,
+        )
+    } else {
+        Icon(
+            painterResource(if (tone == Tone.GOOD) R.drawable.check_icon else R.drawable.close_icon),
+            contentDescription = null,
+            modifier = Modifier.size(StatusIconSize),
+            tint = tone.color(),
+        )
+    }
+}
 
 // a tonal button with a chevron on the right, for one that opens another screen
 @Composable
@@ -209,7 +226,9 @@ fun MainScreen(
                     }
                 }
 
-                item { StatusCard("Mode", state.mode, spec, onModeClick) }
+                // the mode only takes effect through the pedal server, so its icon
+                // follows that link and the text says which mode it's in
+                item { StatusCard("Mode", Status(state.mode, state.pedals.tone), spec, onModeClick) }
 
                 item {
                     val context = LocalContext.current
@@ -280,11 +299,7 @@ private fun TransformingLazyColumnItemScope.StatusCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(
-                Modifier
-                    .size(StatusDotSize)
-                    .background(status.tone.color(), CircleShape)
-            )
+            StatusIcon(status.tone)
             Column {
                 Text(
                     label,

@@ -40,7 +40,7 @@ public class MainActivity extends ComponentActivity {
         // requesting is asynchronous; once the user responds the activity
         // resumes, and onResume starts the service
         if (!new BluetoothPermissionManager(this).checkAndRequestPermissions()) {
-            GyroService.ui.setHid(new Status("waiting for Bluetooth permissions...", Tone.PENDING));
+            GyroService.ui.setHid(new Status("waiting for permissions...", Tone.PENDING));
         }
     }
 

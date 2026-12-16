@@ -283,7 +283,7 @@ public class GyroService extends Service implements SensorEventListener {
                     stopScanning();
                     setConnecting(null);
                     ui.setConnectedAddress(device.getAddress());
-                    showHid("connected to " + displayName(device), Tone.GOOD);
+                    showHid("connected", Tone.GOOD);
                 });
                 startSensors();
             } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
@@ -292,7 +292,7 @@ public class GyroService extends Service implements SensorEventListener {
                     stopSensors();
                     runOnUiThread(() -> {
                         ui.setConnectedAddress(null);
-                        showHid("disconnected, standby", Tone.BAD);
+                        showHid("disconnected", Tone.BAD);
                         resumeScanning();
                     });
                 } else if (targetDevice == null) {
@@ -300,7 +300,7 @@ public class GyroService extends Service implements SensorEventListener {
                     runOnUiThread(() -> {
                         if (device.equals(connectingDevice) && connectRetriesLeft > 0) {
                             connectRetriesLeft--;
-                            showHid("waiting for " + displayName(device) + "...", Tone.PENDING);
+                            showHid("connecting...", Tone.PENDING);
                             connectSoon(device, CONNECT_RETRY_DELAY_MS);
                             return;
                         }
@@ -330,7 +330,7 @@ public class GyroService extends Service implements SensorEventListener {
                     Log.d(TAG, "Discovery started");
 
                     if (targetDevice == null) {
-                        showHid("scanning for devices...", Tone.PENDING);
+                        showHid("scanning...", Tone.PENDING);
                     }
                     break;
 
@@ -343,7 +343,7 @@ public class GyroService extends Service implements SensorEventListener {
                         restartDiscoveryPending = false;
                         startDeviceDiscovery();
                     } else if (targetDevice == null && pendingBondDevice == null) {
-                        showHid("scan finished, tap a device to connect", Tone.PENDING);
+                        showHid("tap a device to connect", Tone.PENDING);
                     }
                     break;
 
@@ -568,7 +568,7 @@ public class GyroService extends Service implements SensorEventListener {
             // the profile proxy and registration are still on their way;
             // onAppStatusChanged connects once they land
             pendingConnectDevice = device;
-            showHid("reconnecting to " + displayName(device) + "...", Tone.PENDING);
+            showHid("connecting...", Tone.PENDING);
         }
 
         return true;
@@ -616,11 +616,11 @@ public class GyroService extends Service implements SensorEventListener {
 
         declinedDevice = device;
         rememberLastDevice(null);
-        showHid("disconnecting from " + displayName(device) + "...", Tone.PENDING);
+        showHid("disconnecting...", Tone.PENDING);
 
         if (!hidDeviceProfile.disconnect(device)) {
             Log.w(TAG, "disconnect() returned false for " + device.getAddress());
-            showHid("could not disconnect from " + displayName(device), Tone.BAD);
+            showHid("could not disconnect", Tone.BAD);
         }
     }
 
@@ -629,8 +629,7 @@ public class GyroService extends Service implements SensorEventListener {
     }
 
     private void showMode(Mode m) {
-        Tone tone = m == Mode.OFF ? Tone.BAD : m == Mode.CURSOR ? Tone.GOOD : Tone.PENDING;
-        ui.setMode(new Status(m.name().toLowerCase(), tone));
+        ui.setMode(m.name().toLowerCase());
     }
 
     private void showPedalStatus(PedalSocketClient.Status status) {
@@ -639,8 +638,12 @@ public class GyroService extends Service implements SensorEventListener {
                 ui.setPedals(new Status("not connected to Wi-Fi", Tone.BAD));
                 break;
 
+            case JOINING_WIFI:
+                ui.setPedals(new Status("joining Wi-Fi...", Tone.PENDING));
+                break;
+
             case CONNECTING:
-                ui.setPedals(new Status("on Wi-Fi, connecting to server...", Tone.PENDING));
+                ui.setPedals(new Status("connecting...", Tone.PENDING));
                 break;
 
             case CONNECTED:
@@ -658,13 +661,6 @@ public class GyroService extends Service implements SensorEventListener {
         }
 
         return name.trim();
-    }
-
-    // the name for status text, or the address when it has none yet
-    private static String displayName(BluetoothDevice device) {
-        String name = getDeviceName(device);
-
-        return name == null ? device.getAddress() : name;
     }
 
     // the name often only arrives later through ACTION_NAME_CHANGED
@@ -692,7 +688,7 @@ public class GyroService extends Service implements SensorEventListener {
         // connect once the bond completes
         if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
             pendingBondDevice = device;
-            showHid("pairing with " + displayName(device) + "...", Tone.PENDING);
+            showHid("pairing...", Tone.PENDING);
 
             if (device.getBondState() == BluetoothDevice.BOND_NONE && !device.createBond()) {
                 Log.w(TAG, "createBond() returned false for " + device.getAddress());
@@ -721,7 +717,7 @@ public class GyroService extends Service implements SensorEventListener {
         if (bondState == BluetoothDevice.BOND_BONDED) {
             pendingBondDevice = null;
             connectRetriesLeft = CONNECT_RETRIES_AFTER_BOND;
-            showHid("paired, connecting to " + displayName(device) + "...", Tone.PENDING);
+            showHid("connecting...", Tone.PENDING);
             connectSoon(device, CONNECT_AFTER_BOND_DELAY_MS);
         } else if (bondState == BluetoothDevice.BOND_NONE) {
             pendingBondDevice = null;
@@ -750,7 +746,7 @@ public class GyroService extends Service implements SensorEventListener {
     @SuppressLint("MissingPermission")
     private void connectHid(BluetoothDevice device) {
         declinedDevice = null;
-        showHid("connecting to " + displayName(device) + "...", Tone.PENDING);
+        showHid("connecting...", Tone.PENDING);
 
         if (hidDeviceProfile == null) {
             setConnecting(null);
@@ -763,7 +759,7 @@ public class GyroService extends Service implements SensorEventListener {
         // the pairing dialog); re-register and connect once that lands
         if (!hidRegistered) {
             pendingConnectDevice = device;
-            showHid("re-registering, then connecting...", Tone.PENDING);
+            showHid("connecting...", Tone.PENDING);
             registerHidApp();
             return;
         }
@@ -771,7 +767,7 @@ public class GyroService extends Service implements SensorEventListener {
         if (!hidDeviceProfile.connect(device)) {
             Log.w(TAG, "connect() returned false for " + device.getAddress());
             setConnecting(null);
-            showHid("could not connect to " + displayName(device), Tone.BAD);
+            showHid("could not connect", Tone.BAD);
             resumeScanning();
         }
     }
