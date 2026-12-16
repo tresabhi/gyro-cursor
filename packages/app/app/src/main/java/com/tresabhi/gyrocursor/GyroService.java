@@ -404,10 +404,7 @@ public class GyroService extends Service implements SensorEventListener {
             public void onPedalChanged(int index, boolean pressed) {
                 Log.d(TAG, "Pedal " + index + (pressed ? " down" : " up"));
 
-                if (mode == Mode.OFF) {
-                    return;
-                }
-
+                // clicks work in every mode; off only stops the gyro
                 if (index == LEFT_CLICK_PEDAL) {
                     if (pressed && !isLeftDown) {
                         lastPressNs = System.nanoTime();
@@ -913,12 +910,6 @@ public class GyroService extends Service implements SensorEventListener {
         // the current angle becomes the scroll origin
         scrollAngleDeg = 0;
         scrollTicks = 0;
-
-        if (newMode == Mode.OFF && (isLeftDown || isRightDown)) {
-            isLeftDown = false;
-            isRightDown = false;
-            sendHidReport((byte) 0, (byte) 0);
-        }
 
         runOnUiThread(() -> showMode(newMode));
     }

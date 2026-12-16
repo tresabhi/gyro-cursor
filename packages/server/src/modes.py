@@ -25,7 +25,7 @@ PEDAL_INDICES = {"left": 0, "middle": 1, "right": 2}
 LEFT_CLICK_ID = 1
 RIGHT_CLICK_ID = 2
 
-METHODS = ("toggle", "when_holding", "when_released")
+METHODS = src.config_loader.METHODS
 
 
 def _pedal_index(name):

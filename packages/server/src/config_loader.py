@@ -19,6 +19,22 @@ RESTART_KEYS = {"SERVER_SSID", "SERVER_PASSWORD"}
 
 CONFIG_PATH = "/config.py"
 
+PEDAL_NAMES = ("left", "middle", "right")
+METHODS = ("toggle", "when_holding", "when_released")
+
+PEDAL_KEYS = {
+    "LEFT_CLICK_PEDAL",
+    "RIGHT_CLICK_PEDAL",
+    "SCROLL_PEDAL",
+    "DISABLE_PEDALS",
+}
+METHOD_KEYS = {
+    "LEFT_CLICK_METHOD",
+    "RIGHT_CLICK_METHOD",
+    "SCROLL_METHOD",
+    "DISABLE_METHOD",
+}
+
 _defaults = {}
 
 with open("/config.template.py") as f:
@@ -34,8 +50,89 @@ def _read_source():
         return None
 
 
-def _parse(source):
-    """config.py's text -> every key's value, falling back to the defaults."""
+def _clean(value):
+    """Strips stray whitespace and case off every string, so "When_Holding "
+    still means "when_holding"."""
+
+    if isinstance(value, str):
+        return value.strip().lower()
+
+    if isinstance(value, tuple):
+        return tuple(_clean(item) for item in value)
+
+    if isinstance(value, list):
+        return [_clean(item) for item in value]
+
+    return value
+
+
+def _check_combo(value):
+    if isinstance(value, str):
+        names = (value,)
+
+    elif isinstance(value, tuple) and len(value) > 0:
+        names = value
+
+    else:
+        raise ValueError("use a pedal name or a tuple of them")
+
+    for name in names:
+        if name not in PEDAL_NAMES:
+            raise ValueError(
+                f"unknown pedal {name!r}; use one of {list(PEDAL_NAMES)}"
+            )
+
+
+def _check_binding(value):
+    if value is None:
+        return
+
+    if isinstance(value, list):
+        for item in value:
+            _check_combo(item)
+
+        return
+
+    _check_combo(value)
+
+
+def _check_number(value, minimum, inclusive):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("use a number")
+
+    if value < minimum or (value == minimum and not inclusive):
+        sign = ">=" if inclusive else ">"
+        raise ValueError(f"use a number {sign} {minimum}")
+
+
+def _check(key, value):
+    """Raises ValueError, saying what is wrong, if value can't go in key."""
+
+    if key in PEDAL_KEYS:
+        _check_binding(value)
+
+    elif key in METHOD_KEYS:
+        if value not in METHODS:
+            raise ValueError(f"use one of {list(METHODS)}")
+
+    elif key == "SERVER_SSID":
+        if not isinstance(value, str) or not 1 <= len(value) <= 32:
+            raise ValueError("use text of 1 to 32 characters")
+
+    elif key == "SERVER_PASSWORD":
+        if not isinstance(value, str) or not 8 <= len(value) <= 63:
+            raise ValueError("use text of 8 to 63 characters")
+
+    elif key == "CLICK_FREEZE":
+        _check_number(value, 0, True)
+
+    else:
+        _check_number(value, 0, False)
+
+
+def _parse(source, fallback):
+    """config.py's text -> every key's value. A key that is missing or bad
+    takes its value from fallback instead. Raises if the file won't run."""
 
     if source is None:
         print(
@@ -43,20 +140,33 @@ def _parse(source):
             "Copy config.template.py to config.py."
         )
 
-        return {key: _defaults[key] for key in KEYS}
+        return dict(fallback)
 
     loaded = {}
     exec(source, loaded)
     values = {}
 
     for key in KEYS:
-        if key in loaded:
-            values[key] = loaded[key]
+        if key not in loaded:
+            print(f"WARNING: {key} missing from config.py; keeping {fallback[key]!r}")
+            values[key] = fallback[key]
+            continue
 
-        else:
-            print(f"WARNING: {key} missing from config.py; using default.")
+        value = loaded[key]
 
-            values[key] = _defaults[key]
+        # Names are matched loosely; Wi-Fi credentials are taken as written.
+        if key in PEDAL_KEYS or key in METHOD_KEYS:
+            value = _clean(value)
+
+        try:
+            _check(key, value)
+
+        except ValueError as error:
+            print(f"WARNING: bad {key} {loaded[key]!r}: {error}; keeping {fallback[key]!r}")
+            values[key] = fallback[key]
+            continue
+
+        values[key] = value
 
     return values
 
@@ -70,8 +180,15 @@ def apply(values):
         globals()[key] = values[key]
 
 
+_defaults = {key: _defaults[key] for key in KEYS}
 _source = _read_source()
-apply(_parse(_source))
+
+try:
+    apply(_parse(_source, _defaults))
+
+except Exception as error:
+    print(f"WARNING: config.py can't be read, using defaults: {error!r}")
+    apply(_defaults)
 
 
 def poll():
@@ -89,7 +206,7 @@ def poll():
     _source = source
 
     try:
-        values = _parse(source)
+        values = _parse(source, current())
 
     except Exception as error:
         print(f"WARNING: config.py not reloaded: {error!r}")
